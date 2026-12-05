@@ -1,0 +1,35 @@
+# --- Secrets: encrypted profiles and the Linux key file. Never commit these. ---
+config.dat
+config.dat.bak
+config.key
+config.tmp
+*.tmp
+
+# --- Exported messages (may contain business data) ---
+exports/
+screenshots/
+
+
+# --- Python environments ---
+.venv/
+.venv-linux/
+venv/
+env/
+
+# --- Python cache / build ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

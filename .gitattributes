@@ -1,0 +1,5 @@
+# Keep line endings right per platform, whatever core.autocrlf is set to.
+* text=auto
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
