@@ -1,0 +1,4 @@
+textual>=0.80
+requests>=2.31
+# Only needed outside Windows (Windows uses DPAPI).
+cryptography>=42; sys_platform != "win32"
