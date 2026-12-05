@@ -17,9 +17,7 @@ if [ -d .venv/Scripts ] && [ ! -d .venv/bin ]; then
     VENV=.venv-linux
 fi
 if [ ! -x "$VENV/bin/python" ]; then
-    echo "Creating virtual environment in $VENV ..."
-    python3 -m venv "$VENV"
-    "$VENV/bin/python" -m pip install -q -r requirements.txt
+    bash ./install.sh
 fi
 
 exec "$VENV/bin/python" -m artemis_browser "$@"

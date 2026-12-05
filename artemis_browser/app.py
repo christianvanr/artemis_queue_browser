@@ -36,12 +36,19 @@ from textual.widgets import (
     Input,
     Label,
     Select,
+    SelectionList,
     Static,
+    TabbedContent,
+    TabPane,
+    Tabs,
     TextArea,
 )
+from textual.content import Content
+from textual.widgets.selection_list import Selection
 
 from . import __author__, __coauthor__, __version__, config
-from .jolokia import TRUNCATED_RE, JolokiaClient, JolokiaError, MessageInfo, QueueInfo
+from .jolokia import (TRUNCATED_RE, JolokiaClient, JolokiaError, MessageInfo, QueueInfo,
+                      to_epoch_ms)
 
 
 def make_client(s: dict[str, Any]) -> JolokiaClient:
@@ -65,6 +72,39 @@ K9S_PAPAYA = "#FFEFD5"
 K9S_WHITE = "#F0F0F0"
 K9S_RED = "#FF4500"
 K9S_YELLOW = "#FFFF00"
+
+# Colour roles used in Rich text, taken from the active Textual theme (k9s values as fallback,
+# e.g. when nothing is running yet). "status-fg" is our own variable, see get_css_variables.
+_ROLE_FALLBACK = {
+    "primary": K9S_BLUE,
+    "secondary": K9S_AQUA,
+    "accent": K9S_FUCHSIA,
+    "warning": K9S_ORANGE,
+    "error": K9S_RED,
+    "foreground": K9S_WHITE,
+    "status-fg": K9S_PAPAYA,
+}
+
+
+def tc(role: str) -> str:
+    """Theme colour for a role, as #RRGGBB for Rich styles."""
+    from textual._context import active_app
+    from textual.color import Color
+
+    try:
+        return Color.parse(active_app.get().theme_variables[role]).hex6
+    except Exception:  # noqa: BLE001 - no app / unknown variable / unparsable value
+        return _ROLE_FALLBACK[role]
+
+
+def syntax_theme() -> str:
+    """Pygments style for body highlighting that is readable on the current theme."""
+    from textual._context import active_app
+
+    try:
+        return "monokai" if active_app.get().current_theme.dark else "friendly"
+    except Exception:  # noqa: BLE001
+        return "monokai"
 
 
 # Banner logo (figlet "graffiti" font), shown on the profile selection screen.
@@ -188,7 +228,7 @@ def banner_logo(shine: int | None = None, sparkles: list | None = None,
     text.append("\n")
     prefix = "Browser  ·  by "
     text.append(" " * max(0, 48 - len(prefix) - len(__author__)))
-    text.append(prefix, style=f"bold {K9S_AQUA}")
+    text.append(prefix, style=f"bold {tc('secondary')}")
     text.append_text(kitt(__author__, scan))
     text.append("\n")
     text.append_text(coauthor_box(scan))
@@ -244,11 +284,11 @@ def banner_info(profiles: int) -> Table:
     import textual
 
     grid = Table.grid(padding=(0, 1))
-    grid.add_column(style=f"bold {K9S_WHITE}", no_wrap=True)
-    grid.add_column(style=K9S_WHITE)
+    grid.add_column(style=f"bold {tc('foreground')}", no_wrap=True)
+    grid.add_column(style=tc("foreground"))
     grid.add_row("App:", f"Artemis Browser v{__version__}")
     grid.add_row("Author:", rainbow(__author__))
-    grid.add_row("Co-author:", Text(__coauthor__, style=f"italic {K9S_PAPAYA}"))
+    grid.add_row("Co-author:", Text(__coauthor__, style=f"italic {tc('status-fg')}"))
     grid.add_row("Profiles:", str(profiles))
     grid.add_row("Config:", str(config.default_path()))
     grid.add_row("Mode:", "read-only browse · send/delete/manage per profile")
@@ -491,6 +531,7 @@ class QueueScreen(Screen):
         Binding("c", "consumers", "Consumers"),
         Binding("N", "send_new", "Send msg"),
         Binding("m", "management", "Management"),
+        Binding("b", "backup", "Backup/restore"),
         Binding("/", "focus_filter", "Filter"),
         Binding("escape", "clear_filter", "Clear filter", show=False),
         Binding("p", "app.profiles", "Profiles"),
@@ -549,6 +590,10 @@ class QueueScreen(Screen):
         self.queues = queues
         self.render_table()
 
+    def retheme(self) -> None:
+        if self.queues:
+            self.render_table()
+
     def render_table(self) -> None:
         table = self.query_one("#queues", DataTable)
         selected = None
@@ -567,11 +612,11 @@ class QueueScreen(Screen):
                 continue
             name, address = Text(q.name), Text(q.address)
             for p in patterns:
-                name.highlight_regex(p, f"bold {K9S_FUCHSIA}")
-                address.highlight_regex(p, f"bold {K9S_FUCHSIA}")
+                name.highlight_regex(p, f"bold {tc('accent')}")
+                address.highlight_regex(p, f"bold {tc('accent')}")
             count = Text(f"{q.message_count:,}", justify="right")
             if q.message_count:
-                count.stylize(f"bold {K9S_ORANGE}")
+                count.stylize(f"bold {tc('warning')}")
             table.add_row(
                 name,
                 address,
@@ -636,6 +681,9 @@ class QueueScreen(Screen):
         if action == "management":
             return self.app.allow_manage  # type: ignore[attr-defined]
         return True
+
+    def action_backup(self) -> None:
+        self.app.push_screen(BackupScreen())
 
     def action_management(self) -> None:
         if self.app.allow_manage:  # type: ignore[attr-defined]
@@ -813,19 +861,25 @@ class MessagesScreen(Screen):
             return self.messages[row]
         return None
 
+    def retheme(self) -> None:
+        m = self.current()
+        if m:
+            self.show_detail(m)
+
     def show_detail(self, m: MessageInfo) -> None:
         headers = Table.grid(padding=(0, 2))
-        headers.add_column(style=f"bold {K9S_BLUE}", no_wrap=True)
+        headers.add_column(style=f"bold {tc('primary')}", no_wrap=True)
         headers.add_column()
         nice = dict(m.headers)
         for key in ("timestamp", "expiration"):
-            if nice.get(key):
-                nice[key] = f"{nice[key]}  ({fmt_ts(int(nice[key]))})"
+            ms = to_epoch_ms(nice.get(key))
+            if ms and not isinstance(nice[key], str):
+                nice[key] = f"{nice[key]}  ({fmt_ts(ms)})"
         for k in sorted(nice):
             headers.add_row(k, str(nice[k]))
 
         props = Table.grid(padding=(0, 2))
-        props.add_column(style=f"bold {K9S_FUCHSIA}", no_wrap=True)
+        props.add_column(style=f"bold {tc('accent')}", no_wrap=True)
         props.add_column()
         for k in sorted(m.properties):
             props.add_row(k, str(m.properties[k]))
@@ -841,7 +895,7 @@ class MessagesScreen(Screen):
                 )
             )
         parts.append(
-            Syntax(text, lexer, word_wrap=True, theme="monokai", background_color="default")
+            Syntax(text, lexer, word_wrap=True, theme=syntax_theme(), background_color="default")
             if text
             else Text("(empty)", style="dim")
         )
@@ -849,7 +903,7 @@ class MessagesScreen(Screen):
             parts += [
                 Text(""),
                 Text(title, style="bold underline"),
-                Syntax(embedded, kind, word_wrap=True, theme="monokai",
+                Syntax(embedded, kind, word_wrap=True, theme=syntax_theme(),
                        background_color="default"),
             ]
         parts += [
@@ -999,10 +1053,11 @@ def consumer_value(row: dict, keys: tuple[str, ...], is_time: bool) -> str:
         if key in row and row[key] not in (None, ""):
             value = row[key]
             if is_time:
-                try:
-                    return fmt_ts(int(value)) if int(value) > 0 else ""
-                except (TypeError, ValueError):
-                    return str(value)
+                ms = to_epoch_ms(value)
+                if ms and ms > 0:
+                    return fmt_ts(ms)
+                # zero/negative = "never"; anything unparseable is shown as-is
+                return "" if ms is not None or str(value).strip() == "0" else str(value)
             return str(value)
     return ""
 
@@ -1093,16 +1148,14 @@ class ConsumersScreen(Screen):
 
     def show_detail(self, row: dict) -> None:
         grid = Table.grid(padding=(0, 2))
-        grid.add_column(style=f"bold {K9S_BLUE}", no_wrap=True)
+        grid.add_column(style=f"bold {tc('primary')}", no_wrap=True)
         grid.add_column()
         for key in sorted(row):
             value = row[key]
             if key.endswith("Time"):
-                try:
-                    if int(value) > 0:
-                        value = f"{value}  ({fmt_ts(int(value))})"
-                except (TypeError, ValueError):
-                    pass
+                ms = to_epoch_ms(value)
+                if ms and ms > 0 and not isinstance(value, str):
+                    value = f"{value}  ({fmt_ts(ms)})"
             grid.add_row(key, str(value))
         self.query_one("#consumer-detail", SelectableStatic).update(grid)
 
@@ -1200,10 +1253,10 @@ class SendScreen(ModalScreen[bool]):
 
     def target_text(self) -> Text:
         profile = self.app.profile_name  # type: ignore[attr-defined]
-        return Text.assemble(("Queue ", "bold"), (self.queue.name, f"bold {K9S_AQUA}"),
+        return Text.assemble(("Queue ", "bold"), (self.queue.name, f"bold {tc('secondary')}"),
                              ("  ·  profile ", "bold"),
-                             (str(profile), f"bold {K9S_RED}" if is_prod(profile)
-                              else f"bold {K9S_AQUA}"))
+                             (str(profile), f"bold {tc('error')}" if is_prod(profile)
+                              else f"bold {tc('secondary')}"))
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog", id="send-form"):
@@ -1398,7 +1451,8 @@ class AddressForm(ModalScreen[dict | None]):
                 n = len(src["queues"])
                 yield Checkbox(f"Also copy its {n} queue(s) (settings only, no messages)",
                                value=n > 0, id="a-copy-queues", disabled=n == 0)
-                yield Label("Name prefix for the copied queues", classes="spaced")
+                yield Label("Name prefix for the copied queues (queue names are unique on the "
+                            "whole broker)", classes="spaced")
                 yield Input(COPY_PREFIX, id="a-prefix")
             yield Static("", id="form-status")
             with Horizontal(classes="buttons"):
@@ -1446,10 +1500,10 @@ class QueueForm(ModalScreen[dict | None]):
         Binding("f2,ctrl+s", "save", "Save", priority=True),
     ]
 
-    def __init__(self, taken: set[str], address: str = "", copy_of: QueueInfo | None = None,
+    def __init__(self, taken: dict[str, str], address: str = "", copy_of: QueueInfo | None = None,
                  settings: dict | None = None) -> None:
         super().__init__()
-        self.taken = taken
+        self.taken = taken  # existing queue name -> its address
         self.address = address
         self.copy_of = copy_of
         self.settings = settings or {}
@@ -1461,7 +1515,7 @@ class QueueForm(ModalScreen[dict | None]):
         with Vertical(classes="dialog", id="queue-form"):
             title = f"Copy queue '{src.name}'" if src else "New queue"
             yield Label(escape(title), classes="dialog-title")
-            yield Label("Queue name")
+            yield Label("Queue name (unique on the whole broker, also across addresses)")
             yield Input(f"{COPY_PREFIX}{src.name}" if src else "", id="q-name",
                         placeholder="orders.in")
             yield Label("Address (created when it does not exist)")
@@ -1503,7 +1557,9 @@ class QueueForm(ModalScreen[dict | None]):
             status.update("[red]Queue name is required.[/]")
             return
         if name in self.taken:
-            status.update(f"[red]Queue '{escape(name)}' already exists.[/]")
+            status.update(f"[red]Queue '{escape(name)}' already exists on address "
+                          f"'{escape(self.taken[name])}'. Queue names are unique per broker, "
+                          "also across addresses.[/]")
             return
         try:
             max_consumers = int(self.query_one("#q-max", Input).value.strip() or "-1")
@@ -1532,12 +1588,18 @@ class ManagementScreen(Screen):
         Binding("c", "copy", "Copy"),
         Binding("D,delete", "delete", "Delete"),
         Binding("i", "toggle_internal", "Internal"),
+        Binding("b", "backup", "Backup/restore"),
         Binding("r", "refresh", "Refresh"),
         Binding("q", "app.quit", "Quit"),
     ]
 
+    def action_backup(self) -> None:
+        self._refresh_on_resume = True
+        self.app.push_screen(BackupScreen())
+
     def __init__(self, select_address: str | None = None) -> None:
         super().__init__()
+        self._refresh_on_resume = False  # set when leaving for backup/restore
         self.addresses: list[dict] = []
         self.queues: dict[str, QueueInfo] = {}
         self.show_internal = False
@@ -1558,6 +1620,13 @@ class ManagementScreen(Screen):
         table.add_column("Consumers", key="consumers")
         table.focus()
         self.action_refresh()
+
+    def on_screen_resume(self) -> None:
+        # Back from backup/restore: a restore may have changed the broker. Forms and confirm
+        # dialogs don't need this; their changes refresh through _changed().
+        if self._refresh_on_resume:
+            self._refresh_on_resume = False
+            self.action_refresh()
 
     @property
     def client(self) -> JolokiaClient:
@@ -1588,6 +1657,10 @@ class ManagementScreen(Screen):
         self.queues = {q.name: q for q in queues}
         self.render_table()
 
+    def retheme(self) -> None:
+        if self.addresses:
+            self.render_table()
+
     def render_table(self) -> None:
         table = self.query_one("#mgmt", DataTable)
         selected = self.select_key or self.selected_key()
@@ -1600,15 +1673,15 @@ class ManagementScreen(Screen):
             shown += 1
             count = Text(f"{a['messages']:,}", justify="right")
             if a["messages"]:
-                count.stylize(f"bold {K9S_ORANGE}")
-            table.add_row(Text(a["name"], style=f"bold {K9S_WHITE}"),
-                          Text("address", style=K9S_PAPAYA), ",".join(a["routing_types"]),
+                count.stylize(f"bold {tc('warning')}")
+            table.add_row(Text(a["name"], style=f"bold {tc('foreground')}"),
+                          Text("address", style=tc("status-fg")), ",".join(a["routing_types"]),
                           count, "", key=f"a:{a['name']}")
             for qname in a["queues"]:
                 q = self.queues.get(qname)
                 qcount = Text(f"{q.message_count:,}" if q else "?", justify="right")
                 if q and q.message_count:
-                    qcount.stylize(f"bold {K9S_ORANGE}")
+                    qcount.stylize(f"bold {tc('warning')}")
                 table.add_row(Text(f"  └ {qname}"), "queue", q.routing_type if q else "",
                               qcount, Text(str(q.consumer_count) if q else "", justify="right"),
                               key=f"q:{qname}")
@@ -1646,6 +1719,9 @@ class ManagementScreen(Screen):
     def _address_names(self) -> set[str]:
         return {a["name"] for a in self.addresses}
 
+    def _queue_addresses(self) -> dict[str, str]:
+        return {name: q.address for name, q in self.queues.items()}
+
     def action_new_address(self) -> None:
         self.app.push_screen(AddressForm(self._address_names()), self._create_address)
 
@@ -1656,7 +1732,7 @@ class ManagementScreen(Screen):
             address = item["name"]
         elif kind == "queue" and item:
             address = item.address
-        self.app.push_screen(QueueForm(set(self.queues), address=address), self._create_queue)
+        self.app.push_screen(QueueForm(self._queue_addresses(), address=address), self._create_queue)
 
     def action_copy(self) -> None:
         kind, item = self.selected()
@@ -1675,7 +1751,7 @@ class ManagementScreen(Screen):
             self.app.call_from_thread(self.set_status, f"[red]Error:[/] {exc}")
             return
         self.app.call_from_thread(
-            self.app.push_screen, QueueForm(set(self.queues), copy_of=q, settings=settings),
+            self.app.push_screen, QueueForm(self._queue_addresses(), copy_of=q, settings=settings),
             self._create_queue)
 
     def _create_address(self, result: dict | None) -> None:
@@ -1684,7 +1760,9 @@ class ManagementScreen(Screen):
         queues = result["queues"]
         clash = [new for _, new in queues if new in self.queues]
         if clash:
-            self.notify(f"Queue(s) already exist: {', '.join(clash)}", severity="error")
+            used = ", ".join(f"{escape(n)} (on {escape(self.queues[n].address)})" for n in clash)
+            self.notify(f"Queue name(s) already used: {used}. Queue names are unique per "
+                        "broker, also across addresses; change the prefix.", severity="error")
             return
         extra = ""
         if queues:
@@ -1813,6 +1891,36 @@ BOUNCE_HEIGHT = 4     # rows a letter jumps up
 BOUNCE_PERIOD = 1.2   # seconds per jump
 BOUNCE_LAG = 0.06     # seconds between neighbouring letters
 BOUNCE_COLOURS = ("#FF5F87", "#FFAF5F", "#FFFF5F", "#5FFF87", "#5FD7FF", "#AF87FF")
+
+# Typewriter with a blinking block cursor behind the name (after ascii-magic "blinking-cursor"):
+# wait, type letter by letter, hold, erase letter by letter, short gap - and again.
+FAME_TEXT = "A Name to Remember"
+FAME_WAIT = 0.6       # seconds before typing starts
+FAME_TYPE = 0.12      # seconds per typed letter
+FAME_HOLD = 1.8       # seconds the full text stays
+FAME_ERASE = 0.05     # seconds per erased letter
+FAME_GAP = 0.3        # seconds empty before the next round
+FAME_BLINK = 1.06     # cursor blink period (on half, off half) while not typing
+
+
+def fame_frame(t: float) -> tuple[int, bool]:
+    """(letters shown, cursor visible) at time t seconds."""
+    n = len(FAME_TEXT)
+    typing, erasing = n * FAME_TYPE, n * FAME_ERASE
+    lt = t % (FAME_WAIT + typing + FAME_HOLD + erasing + FAME_GAP)
+    blink_on = (t % FAME_BLINK) < FAME_BLINK / 2
+    if lt < FAME_WAIT:
+        return 0, blink_on
+    lt -= FAME_WAIT
+    if lt < typing:
+        return min(n, int(lt / FAME_TYPE) + 1), True    # solid cursor while typing
+    lt -= typing
+    if lt < FAME_HOLD:
+        return n, blink_on
+    lt -= FAME_HOLD
+    if lt < erasing:
+        return max(0, n - int(lt / FAME_ERASE) - 1), True
+    return 0, blink_on
 HEART_BIG = """
    ♥♥♥♥♥♥       ♥♥♥♥♥♥
  ♥♥♥♥♥♥♥♥♥♥   ♥♥♥♥♥♥♥♥♥♥
@@ -1827,6 +1935,554 @@ HEART_BIG = """
            ♥♥♥♥♥
              ♥
 """.strip("\n").splitlines()
+# ----------------------------------------------------------- backup / restore
+BACKUP_FORMAT = "artemis-browser-backup-v1"
+IGNORED_TAG = "ignored (already exists)"
+
+
+def validate_backup(data: Any) -> dict:
+    """Check the structure of a backup file (it may be copied or edited by hand).
+
+    Raises ValueError with a readable reason; returns the data with normalised fields."""
+    if not isinstance(data, dict) or data.get("format") != BACKUP_FORMAT:
+        raise ValueError("not an Artemis Browser backup file")
+    addresses = data.get("addresses")
+    if not isinstance(addresses, list):
+        raise ValueError("'addresses' is missing or not a list")
+    for i, a in enumerate(addresses, 1):
+        if not isinstance(a, dict) or not isinstance(a.get("name"), str) or not a["name"]:
+            raise ValueError(f"address #{i} has no name")
+        types = a.get("routing_types") or []
+        if not isinstance(types, list) or not all(isinstance(t, str) for t in types):
+            raise ValueError(f"address {a['name']}: 'routing_types' must be a list of text")
+        a["routing_types"] = [t.upper() for t in types]
+        queues = a.get("queues") or []
+        if not isinstance(queues, list):
+            raise ValueError(f"address {a['name']}: 'queues' must be a list")
+        for j, q in enumerate(queues, 1):
+            if not isinstance(q, dict) or not isinstance(q.get("name"), str) or not q["name"]:
+                raise ValueError(f"address {a['name']}: queue #{j} has no name")
+            try:
+                int(q.get("max_consumers", -1))
+            except (TypeError, ValueError):
+                raise ValueError(f"queue {q['name']}: 'max_consumers' must be a number") from None
+            if q.get("filter") is not None and not isinstance(q["filter"], str):
+                raise ValueError(f"queue {q['name']}: 'filter' must be text")
+        a["queues"] = queues
+    return data
+
+
+def backups_dir() -> Path:
+    return config.PROGRAM_DIR / "backups"
+
+
+def prod_tag() -> str:
+    from textual._context import active_app
+
+    try:
+        profile = active_app.get().profile_name  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        return ""
+    return "[bold red]PRODUCTION[/]  " if is_prod(profile) else ""
+
+
+class BackupScreen(Screen):
+    """Backup (export) and restore (import) of address and queue *definitions* - no messages.
+
+    Export only reads from the broker and works for every profile. Restore creates the missing
+    addresses/queues, skips the ones that already exist, and needs 'allow management'."""
+
+    BINDINGS = [
+        Binding("escape", "app.pop_screen", "Back"),
+        Binding("1", "show_tab('tab-export')", "Backup tab"),
+        Binding("2", "show_tab('tab-import')", "Restore tab"),
+        Binding("a", "select_all", "All"),
+        Binding("n", "select_none", "None"),
+        Binding("i", "toggle_internal", "Internal"),
+        Binding("e", "export", "Export"),
+        Binding("R", "restore", "Restore"),
+        Binding("r", "refresh", "Refresh"),
+        Binding("q", "app.quit", "Quit"),
+    ]
+
+    def __init__(self, tab: str = "export") -> None:
+        super().__init__()
+        self.initial_tab = f"tab-{tab}"
+        self.addresses: list[dict] = []           # from the broker
+        self.qdefs: dict[str, dict] = {}          # broker queues by name
+        self.backup: dict | None = None           # loaded backup file
+        self.backup_path: Path | None = None
+        self.show_internal = False
+        self._export_sel: set[str] | None = None  # remembered selection when re-listing
+        self._loaded_once = False
+
+    @property
+    def client(self) -> JolokiaClient:
+        return self.app.client  # type: ignore[attr-defined]
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with TabbedContent(id="backup-tabs", initial=self.initial_tab):
+            with TabPane("1 Backup (export)", id="tab-export"):
+                with Horizontal(classes="backup-main"):
+                    yield SelectionList[str](id="export-list", classes="backup-list")
+                    with VerticalScroll(classes="backup-side"):
+                        yield Static("", id="export-info")
+            with TabPane("2 Restore (import)", id="tab-import"):
+                yield Select[str]([], prompt="Choose a backup file…", id="import-file")
+                with Horizontal(classes="backup-main"):
+                    yield SelectionList[str](id="import-list", classes="backup-list")
+                    with VerticalScroll(classes="backup-side"):
+                        yield Static("", id="import-info")
+        yield Static("", id="status")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.title = "Backup / restore: addresses and queues"
+        self.query_one("#export-list").border_title = " export: select what to back up "
+        self.query_one("#import-list").border_title = " import: select what to restore "
+        # Tab only visits what you work with, top to bottom: (backup file →) list. The tab
+        # headers are switched with 1/2 and the info panels are read-only.
+        for widget in (*self.query(".backup-side"), *self.query(Tabs)):
+            widget.can_focus = False
+        self.refresh_files()
+        self.action_refresh()
+
+    def set_status(self, text: str) -> None:
+        self.query_one("#status", Static).update(text)
+
+    def active_tab(self) -> str:
+        return self.query_one("#backup-tabs", TabbedContent).active
+
+    def active_list(self) -> SelectionList:
+        tab = "export" if self.active_tab() == "tab-export" else "import"
+        return self.query_one(f"#{tab}-list", SelectionList)
+
+    def action_show_tab(self, tab: str) -> None:
+        self.query_one("#backup-tabs", TabbedContent).active = tab
+
+    @on(TabbedContent.TabActivated)
+    def _tab_changed(self) -> None:
+        self.refresh_bindings()
+        if self.active_tab() == "tab-import" and not self.backup:
+            self.query_one("#import-file", Select).focus()  # choose a file first
+        else:
+            self.active_list().focus()
+
+    def check_action(self, action: str, parameters: tuple) -> bool | None:
+        if action == "export":
+            return self.active_tab() == "tab-export"
+        if action == "restore":
+            if self.active_tab() != "tab-import":
+                return False
+            return True if self.app.allow_manage else None  # type: ignore[attr-defined]
+        return True
+
+    # ---- loading the broker state (needed for export, and for "exists" on import)
+    def action_refresh(self) -> None:
+        self.set_status("Loading addresses and queues…")
+        self.load_broker()
+
+    @work(thread=True, exclusive=True, group="backup-load")
+    def load_broker(self) -> None:
+        try:
+            addresses = self.client.list_addresses()
+            qdefs = self.client.queue_definitions()
+        except JolokiaError as exc:
+            self.app.call_from_thread(self.set_status, f"[red]Error:[/] {exc}")
+            return
+        self.app.call_from_thread(self._broker_loaded, addresses, qdefs)
+
+    def _broker_loaded(self, addresses: list[dict], qdefs: dict[str, dict]) -> None:
+        self.addresses, self.qdefs = addresses, qdefs
+        self.populate_export()
+        self.populate_import()
+        self.set_status(f"Broker [b]{self.client.broker}[/]  ·  {len(addresses)} addresses, "
+                        f"{len(qdefs)} queues  ·  space = (de)select  ·  "
+                        f"backups folder: {backups_dir()}")
+        if not self._loaded_once:
+            self._loaded_once = True
+            self.active_list().focus()
+
+    def retheme(self) -> None:
+        if self._loaded_once:
+            self.populate_export()
+            self.populate_import()
+
+    # ---- list helpers
+    def _queue_label(self, q: dict, note: str = "") -> Text:
+        text = Text(f"  └ {q['name']}  ")
+        details = [q.get("routing_type", "")]
+        if q.get("filter"):
+            details.append(f"filter {q['filter']}")
+        if not q.get("durable", True):
+            details.append("non-durable")
+        if q.get("max_consumers", -1) not in (-1, None):
+            details.append(f"max {q['max_consumers']} consumers")
+        text.append(", ".join(d for d in details if d), style="dim")
+        if note:
+            text.append(f"  {note}", style=f"italic {tc('warning')}")
+        return text
+
+    def _address_label(self, name: str, routing_types: list[str], note: str = "") -> Text:
+        text = Text(name, style=f"bold {tc('secondary')}")
+        text.append(f"  {','.join(routing_types)}", style="dim")
+        if note:
+            text.append(f"  {note}", style=f"italic {tc('warning')}")
+        return text
+
+    @staticmethod
+    def _fill(sl: SelectionList, items: list[Selection]) -> None:
+        highlighted = sl.highlighted
+        sl.clear_options()
+        sl.add_options(items)
+        if items:
+            sl.highlighted = min(highlighted or 0, len(items) - 1)
+
+    def _cascade(self, sl: SelectionList, value: str, children: dict[str, list[str]],
+                 parent: dict[str, str]) -> None:
+        """Toggling an address (de)selects its queues; selecting a queue selects its address."""
+        on = value in sl.selected
+        if value.startswith("a:"):
+            for child in children.get(value, []):
+                try:
+                    sl.select(child) if on else sl.deselect(child)
+                except Exception:  # noqa: BLE001 - option hidden or disabled
+                    pass
+        elif on and value in parent:
+            try:
+                sl.select(parent[value])
+            except Exception:  # noqa: BLE001
+                pass
+
+    def action_select_all(self) -> None:
+        self.active_list().select_all()
+        if self.active_tab() == "tab-import":
+            self._drop_existing()
+
+    def action_select_none(self) -> None:
+        self.active_list().deselect_all()
+
+    def action_toggle_internal(self) -> None:
+        self.show_internal = not self.show_internal
+        self.populate_export()
+        self.populate_import()
+
+    # ---- export
+    def populate_export(self) -> None:
+        sl = self.query_one("#export-list", SelectionList)
+        if self._loaded_once or sl.option_count:
+            self._export_sel = set(sl.selected)
+        items: list[Selection] = []
+        self._export_children: dict[str, list[str]] = {}
+        self._export_parent: dict[str, str] = {}
+        for a in self.addresses:
+            if a["internal"] and not self.show_internal:
+                continue
+            aval = f"a:{a['name']}"
+            default = not a["internal"] and not a["temporary"]
+            state = default if self._export_sel is None else aval in self._export_sel
+            note = "temporary" if a["temporary"] else ("internal" if a["internal"] else "")
+            items.append(Selection(Content.from_rich_text(
+                self._address_label(a["name"], a["routing_types"], note)), aval, state))
+            for qn in a["queues"]:
+                q = self.qdefs.get(qn)
+                if not q:
+                    continue
+                qval = f"q:{qn}"
+                qdefault = default and not q["temporary"]
+                qstate = qdefault if self._export_sel is None else qval in self._export_sel
+                items.append(Selection(Content.from_rich_text(self._queue_label(
+                    q, "temporary" if q["temporary"] else "")), qval, qstate))
+                self._export_children.setdefault(aval, []).append(qval)
+                self._export_parent[qval] = aval
+        self._fill(sl, items)
+        self.update_export_info()
+
+    @on(SelectionList.SelectionToggled, "#export-list")
+    def _export_toggled(self, event: SelectionList.SelectionToggled) -> None:
+        self._cascade(event.selection_list, event.selection.value,
+                      self._export_children, self._export_parent)
+
+    @on(SelectionList.SelectedChanged, "#export-list")
+    def _export_changed(self) -> None:
+        self.update_export_info()
+
+    def export_selection(self) -> list[dict]:
+        sel = set(self.query_one("#export-list", SelectionList).selected)
+        out = []
+        for a in self.addresses:
+            queues = [
+                {k: self.qdefs[qn][k] for k in ("name", "routing_type", "filter", "durable",
+                                                "max_consumers", "purge_on_no_consumers")}
+                for qn in a["queues"] if f"q:{qn}" in sel and qn in self.qdefs
+            ]
+            if f"a:{a['name']}" in sel or queues:
+                out.append({"name": a["name"], "routing_types": a["routing_types"],
+                            "internal": a["internal"], "queues": queues})
+        return out
+
+    def update_export_info(self) -> None:
+        chosen = self.export_selection()
+        nq = sum(len(a["queues"]) for a in chosen)
+        info = Text()
+        info.append("Backup of definitions only\n", style="bold underline")
+        info.append("Addresses, routing types and queues with their filter, durable, max "
+                    "consumers and purge-on-no-consumers. Messages are not included.\n\n")
+        info.append(f"Selected: {len(chosen)} addresses, {nq} queues\n\n", style="bold")
+        info.append("space toggle · a all · n none · i internal · e export\n\n", style="dim")
+        info.append(f"Written to {backups_dir() / '<profile>_<date-time>.json'}", style="dim")
+        self.query_one("#export-info", Static).update(info)
+
+    def action_export(self) -> None:
+        chosen = self.export_selection()
+        if not chosen:
+            self.notify("Nothing selected.", severity="warning")
+            return
+        profile = str(self.app.profile_name or "broker")  # type: ignore[attr-defined]
+        data = {
+            "format": BACKUP_FORMAT,
+            "created": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "addresses": chosen,
+        }
+        out_dir = backups_dir()
+        try:
+            out_dir.mkdir(exist_ok=True)
+            safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in profile)
+            path = out_dir / f"{safe}_{datetime.now():%Y%m%d-%H%M%S}.json"
+            path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        except OSError as exc:
+            self.notify(f"Export failed: {exc}", severity="error")
+            return
+        nq = sum(len(a["queues"]) for a in chosen)
+        self.notify(f"Backup written: {path}  ({len(chosen)} addresses, {nq} queues)")
+        self.refresh_files()
+
+    # ---- import
+    def refresh_files(self) -> None:
+        files = sorted(backups_dir().glob("*.json"), key=lambda p: p.stat().st_mtime,
+                       reverse=True) if backups_dir().is_dir() else []
+        select = self.query_one("#import-file", Select)
+        current = select.value
+        select.set_options([(f.name, str(f)) for f in files])
+        if isinstance(current, str) and any(str(f) == current for f in files):
+            select.value = current
+
+    @on(Select.Changed, "#import-file")
+    def _file_chosen(self, event: Select.Changed) -> None:
+        # refresh_files() (after an export) resets the options and puts the value back, which
+        # posts Changed events that are stale by the time they arrive: ignore those, and don't
+        # re-read the file that is already loaded.
+        if event.value != event.select.value:
+            return
+        if isinstance(event.value, str) and self.backup_path == Path(event.value):
+            return
+        if not isinstance(event.value, str):
+            self.backup, self.backup_path = None, None
+        else:
+            path = Path(event.value)
+            try:
+                data = validate_backup(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError) as exc:
+                self.backup, self.backup_path = None, None
+                self.notify(f"Cannot read {path.name}: {exc}", severity="error")
+            else:
+                self.backup, self.backup_path = data, path
+        self.populate_import()
+        if self.active_tab() == "tab-import":
+            self.query_one("#import-list", SelectionList).focus()
+
+    def _existing(self) -> tuple[set[str], set[str]]:
+        return {a["name"] for a in self.addresses}, set(self.qdefs)
+
+    def _queue_status(self, address: str, queue: str) -> str:
+        """Why a queue from the backup can't be restored here ("" = it can).
+
+        Queue names are unique per broker in Artemis, whatever the address: a queue whose name
+        already exists - on this address or on another one - can't be created and is ignored.
+        A missing queue on an existing address is restored (a missing address is created first)."""
+        q = self.qdefs.get(queue)
+        if q is None:
+            return ""
+        if q.get("address") == address:
+            return IGNORED_TAG
+        return f"ignored (name already used on address {q.get('address', '?')})"
+
+    def populate_import(self) -> None:
+        sl = self.query_one("#import-list", SelectionList)
+        items: list[Selection] = []
+        self._import_children: dict[str, list[str]] = {}
+        self._import_parent: dict[str, str] = {}
+        self._import_existing: set[str] = set()   # shown and tagged, but never selectable
+        addr_names, _ = self._existing()
+        for a in (self.backup or {}).get("addresses", []):
+            if a.get("internal") and not self.show_internal:
+                continue
+            aval = f"a:{a['name']}"
+            exists = a["name"] in addr_names
+            if exists:
+                self._import_existing.add(aval)
+            items.append(Selection(Content.from_rich_text(self._address_label(
+                a["name"], a.get("routing_types", []), IGNORED_TAG if exists else "")),
+                aval, not exists))
+            for q in a.get("queues", []):
+                qval = f"q:{q['name']}"
+                status = self._queue_status(a["name"], q["name"])
+                if status:
+                    self._import_existing.add(qval)
+                items.append(Selection(Content.from_rich_text(self._queue_label(
+                    q, status)), qval, not status))
+                self._import_children.setdefault(aval, []).append(qval)
+                self._import_parent[qval] = aval
+        self._fill(sl, items)
+        self.update_import_info()
+
+    @on(SelectionList.SelectionToggled, "#import-list")
+    def _import_toggled(self, event: SelectionList.SelectionToggled) -> None:
+        value = event.selection.value
+        sl = event.selection_list
+        if value in self._import_existing:
+            sl.deselect(value)
+            missing = [c for c in self._import_children.get(value, [])
+                       if c not in self._import_existing]
+            if not missing:  # an existing queue, or an address whose queues all exist
+                self.notify(f"{value[2:]} already exists on this broker and is ignored.",
+                            severity="warning")
+                return
+            # Existing address: toggle its missing queues; the address itself stays ignored.
+            selected = set(sl.selected)
+            turn_on = not any(c in selected for c in missing)
+            for c in missing:
+                sl.select(c) if turn_on else sl.deselect(c)
+            return
+        self._cascade(sl, value, self._import_children, self._import_parent)
+        self._drop_existing()
+
+    def _drop_existing(self) -> None:
+        """Existing items stay visible (tagged) but are never selected."""
+        sl = self.query_one("#import-list", SelectionList)
+        for value in self._import_existing & set(sl.selected):
+            sl.deselect(value)
+
+    @on(SelectionList.SelectedChanged, "#import-list")
+    def _import_changed(self) -> None:
+        self.update_import_info()
+
+    def restore_plan(self) -> tuple[list[dict], list[tuple[str, dict]]]:
+        """(addresses to create, [(address, queue) to create]) - existing ones left out."""
+        sel = set(self.query_one("#import-list", SelectionList).selected)
+        addr_names, _ = self._existing()
+        addresses, queues = [], []
+        for a in (self.backup or {}).get("addresses", []):
+            wanted = [q for q in a.get("queues", [])
+                      if f"q:{q['name']}" in sel and not self._queue_status(a["name"], q["name"])]
+            if a["name"] not in addr_names and (f"a:{a['name']}" in sel or wanted):
+                addresses.append(a)
+            queues += [(a["name"], q) for q in wanted]
+        return addresses, queues
+
+    def update_import_info(self) -> None:
+        info = Text()
+        if not self.backup:
+            info.append("Choose a backup file above.\n\n", style="bold")
+            info.append(f"Files are read from {backups_dir()}", style="dim")
+            self.query_one("#import-info", Static).update(info)
+            return
+        b = self.backup
+        info.append(f"{self.backup_path.name if self.backup_path else ''}\n", style="bold underline")
+        info.append(f"Created: {b.get('created', '?')}\n\n")
+        addresses, queues = self.restore_plan()
+        info.append(f"Will create: {len(addresses)} addresses, {len(queues)} queues\n",
+                    style="bold")
+        info.append(f"Items that already exist on this broker are tagged '{IGNORED_TAG}' "
+                    "and are never changed. Queue names are unique per broker: a queue whose "
+                    "name is used on another address is ignored too.\n\n", style="dim")
+        if not self.app.allow_manage:  # type: ignore[attr-defined]
+            info.append("Restore needs 'allow management' in this profile.\n\n",
+                        style=f"bold {tc('warning')}")
+        info.append("space toggle · a all · n none · i internal · R restore", style="dim")
+        self.query_one("#import-info", Static).update(info)
+
+    def action_restore(self) -> None:
+        if not self.app.allow_manage:  # type: ignore[attr-defined]
+            return
+        addresses, queues = self.restore_plan()
+        if not addresses and not queues:
+            self.notify("Nothing to restore (nothing selected, or everything exists).",
+                        severity="warning")
+            return
+        names = [f"address {a['name']}" for a in addresses] + [f"queue {q['name']}"
+                                                                for _, q in queues]
+        shown = "\n".join(escape(n) for n in names[:12])
+        more = f"\n… and {len(names) - 12} more" if len(names) > 12 else ""
+        question = (
+            f"{prod_tag()}[bold]Restore {len(addresses)} addresses and {len(queues)} queues[/] "
+            f"on profile '{escape(str(self.app.profile_name))}'?\n\n"  # type: ignore[attr-defined]
+            f"[dim]{shown}{more}[/]\n\nExisting addresses and queues are not touched."
+        )
+        self.app.push_screen(ConfirmScreen(question),
+                             lambda yes: yes and self.do_restore(addresses, queues))
+
+    @work(thread=True, exclusive=True, group="backup-restore")
+    def do_restore(self, addresses: list[dict], queues: list[tuple[str, dict]]) -> None:
+        n_addr, n_queue, failed = 0, 0, []
+        total = len(addresses) + len(queues)
+        step = 0
+        for a in addresses:
+            step += 1
+            # The address must allow every routing type its restored queues need.
+            needed = {str(q.get("routing_type") or "ANYCAST").upper()
+                      for addr, q in queues if addr == a["name"]}
+            types = sorted(set(a.get("routing_types") or []) | needed) or ["ANYCAST"]
+            self.app.call_from_thread(self.set_status,
+                                      f"Restoring {step}/{total}: address {a['name']}…")
+            try:
+                self.client.create_address(a["name"], types)
+                n_addr += 1
+            except JolokiaError as exc:
+                failed.append(f"address {a['name']}: {exc}")
+        for address, q in queues:
+            step += 1
+            self.app.call_from_thread(self.set_status,
+                                      f"Restoring {step}/{total}: queue {q['name']}…")
+            try:
+                self.client.create_queue(
+                    address, q["name"], str(q.get("routing_type") or "ANYCAST").upper(),
+                    durable=bool(q.get("durable", True)), filter_string=q.get("filter") or "",
+                    max_consumers=int(q.get("max_consumers", -1)),
+                    purge_on_no_consumers=bool(q.get("purge_on_no_consumers", False)),
+                    auto_create_address=True)
+                n_queue += 1
+            except (JolokiaError, TypeError, ValueError) as exc:
+                failed.append(f"queue {q['name']}: {exc}")
+        # Check on the broker that every queue really exists now, so a queue that silently
+        # did not appear is reported instead of being counted as restored.
+        if queues:
+            self.app.call_from_thread(self.set_status, "Checking restored queues…")
+            try:
+                now = self.client.queue_definitions()
+            except JolokiaError as exc:
+                failed.append(f"check after restore failed: {exc}")
+            else:
+                for address, q in queues:
+                    found = now.get(q["name"])
+                    if found is None or found.get("address") != address:
+                        if not any(f.startswith(f"queue {q['name']}:") for f in failed):
+                            n_queue -= 1
+                            failed.append(f"queue {q['name']}: not on address {address} "
+                                          "after restore")
+        self.app.call_from_thread(self._restored, n_addr, n_queue, failed)
+
+    def _restored(self, n_addr: int, n_queue: int, failed: list[str]) -> None:
+        created = f"{n_addr} addresses and {n_queue} queues created"
+        if failed:
+            self.notify(f"Restore: {created}, {len(failed)} failed:\n"
+                        + "\n".join(escape(f) for f in failed[:5]), severity="error", timeout=20)
+        else:
+            self.notify(f"Restore done: {created}.")
+        self.action_refresh()
+
+
 class EasterEggScreen(ModalScreen[None]):
     """A heart that builds up like a skeleton loader: a shimmer of dots sweeps over its shape,
     then the heart dissolves into view, beats for a while and dissolves away again."""
@@ -1844,7 +2500,7 @@ class EasterEggScreen(ModalScreen[None]):
         self.rng = random.Random()
         self.cells = [(r, c) for r, line in enumerate(HEART_BIG)
                       for c, ch in enumerate(line) if ch != " "]
-        self.message = "Christian van Rodijnen was here"
+        self.message = "Christian van Rodijnen "  # followed by the typewriter FAME_TEXT
         # Every heart cell and every message letter gets its own moment to appear.
         self.reveal = {cell: self.rng.random() for cell in self.cells}
         self.reveal_msg = [self.rng.random() for _ in self.message]
@@ -1920,13 +2576,21 @@ class EasterEggScreen(ModalScreen[None]):
                 cells[(top + r, left + c)] = ("♥", f"bold {colour}")
             else:
                 cells[(top + r, left + c)] = self.shimmer(r, c) or ("·", "#4A4A6A")
-        mrow, mleft = top + hh + 2, max(0, (w - len(self.message)) // 2)
+        # Centre on the full line (name + typed text + cursor) so nothing shifts while typing.
+        full = len(self.message) + len(FAME_TEXT) + 1
+        mrow, mleft = top + hh + 2, max(0, (w - full) // 2)
         for i, ch in enumerate(self.message):
             if name == "beat" or (name == "reveal" and self.reveal_msg[i] < progress) \
                     or (name == "fade" and self.reveal_msg[i] >= progress):
                 cells[(mrow, mleft + i)] = (ch, f"bold {K9S_YELLOW}")
             elif ch != " ":
                 cells[(mrow, mleft + i)] = self.shimmer(1, i) or ("·", "#4A4A6A")
+        shown, cursor = fame_frame(self.frame * EGG_STEP)
+        fleft = mleft + len(self.message)
+        for i, ch in enumerate(FAME_TEXT[:shown]):
+            cells[(mrow, fleft + i)] = (ch, f"bold {K9S_FUCHSIA}")
+        if cursor:
+            cells[(mrow, fleft + shown)] = ("█", K9S_AQUA)
         self.bounce(cells, w, mrow + BOUNCE_HEIGHT + 3)
         text = Text(no_wrap=True)
         for r in range(h):
@@ -2181,14 +2845,14 @@ class ProfileScreen(Screen):
         table.clear()
         for name in sorted(self.profiles, key=str.lower):
             s = self.profiles[name]
-            label = Text(name, style=f"bold {K9S_RED}" if is_prod(name) else "")
+            label = Text(name, style=f"bold {tc('error')}" if is_prod(name) else "")
             table.add_row(label, s.get("url", ""), s.get("user", ""), s.get("broker") or "auto",
                           "no" if s.get("insecure") else "yes",
-                          Text("allowed", style=f"bold {K9S_ORANGE}") if s.get("allow_send")
+                          Text("allowed", style=f"bold {tc('warning')}") if s.get("allow_send")
                           else "off",
-                          Text("allowed", style=f"bold {K9S_RED}") if s.get("allow_delete")
+                          Text("allowed", style=f"bold {tc('error')}") if s.get("allow_delete")
                           else "off",
-                          Text("allowed", style=f"bold {K9S_RED}") if s.get("allow_manage")
+                          Text("allowed", style=f"bold {tc('error')}") if s.get("allow_manage")
                           else "off",
                           key=name)
         table.border_title = f" profiles[{len(self.profiles)}] "
@@ -2202,6 +2866,9 @@ class ProfileScreen(Screen):
             self.set_status(f"Enter = connect  ·  config: {config.default_path()}")
         else:
             self.set_status("No profiles yet. Press a to add one.")
+
+    def retheme(self) -> None:
+        self.render_table(select=self.current_name())
 
     def persist(self) -> None:
         if self.load_error:
@@ -2330,59 +2997,59 @@ class ArtemisBrowserApp(App):
     BINDINGS = [Binding("ctrl+c", "copy", "Copy", show=False, priority=True)]
     # k9s-style colours: black, aqua rows, dodgerblue borders, orange title.
     CSS = f"""
-    Screen {{ background: {K9S_BLACK}; }}
-    Header {{ background: {K9S_BLACK}; color: {K9S_WHITE}; text-style: bold; }}
-    Footer {{ background: {K9S_BLACK}; }}
-    FooterKey {{ background: {K9S_BLACK}; }}
-    FooterKey .footer-key--key {{ background: {K9S_BLACK}; color: {K9S_BLUE}; text-style: bold; }}
-    FooterKey .footer-key--description {{ background: {K9S_BLACK}; color: {K9S_WHITE}; }}
+    Screen {{ background: $background; }}
+    Header {{ background: $background; color: $foreground; text-style: bold; }}
+    Footer {{ background: $background; }}
+    FooterKey {{ background: $background; }}
+    FooterKey .footer-key--key {{ background: $background; color: $primary; text-style: bold; }}
+    FooterKey .footer-key--description {{ background: $background; color: $foreground; }}
 
-    #filter {{ margin: 0 1; background: {K9S_BLACK}; color: {K9S_AQUA};
-               border: round {K9S_BLUE}; }}
-    #filter:focus {{ border: round {K9S_FUCHSIA}; }}
+    #filter {{ margin: 0 1; background: $background; color: $secondary;
+               border: round $primary; }}
+    #filter:focus {{ border: round $accent; }}
 
-    DataTable {{ background: {K9S_BLACK}; color: {K9S_AQUA};
-                 border: round {K9S_BLUE}; border-title-color: {K9S_AQUA};
-                 border-title-style: bold; scrollbar-color: {K9S_BLUE}; }}
-    DataTable:focus {{ border: round {K9S_AQUA}; }}
-    DataTable > .datatable--header {{ background: {K9S_BLACK}; color: {K9S_WHITE};
+    DataTable {{ background: $background; color: $secondary;
+                 border: round $primary; border-title-color: $secondary;
+                 border-title-style: bold; scrollbar-color: $primary; }}
+    DataTable:focus {{ border: round $secondary; }}
+    DataTable > .datatable--header {{ background: $background; color: $foreground;
                                       text-style: bold; }}
-    DataTable > .datatable--cursor {{ background: {K9S_AQUA}; color: {K9S_BLACK};
+    DataTable > .datatable--cursor {{ background: $secondary; color: $background;
                                       text-style: bold; }}
-    DataTable > .datatable--hover {{ background: {K9S_DARK}; }}
-    DataTable > .datatable--header-hover {{ background: {K9S_BLACK}; }}
+    DataTable > .datatable--hover {{ background: $panel; }}
+    DataTable > .datatable--header-hover {{ background: $background; }}
 
     #queues {{ height: 1fr; }}
     #main {{ height: 1fr; }}
     #messages {{ width: 55%; }}
-    #detail-scroll {{ width: 45%; border: round {K9S_BLUE}; padding: 0 1;
-                      border-title-color: {K9S_AQUA}; border-title-style: bold;
-                      scrollbar-color: {K9S_BLUE}; }}
-    #detail-scroll:focus {{ border: round {K9S_AQUA}; }}
-    #status {{ height: 1; padding: 0 1; background: {K9S_BLACK}; color: {K9S_PAPAYA}; }}
+    #detail-scroll {{ width: 45%; border: round $primary; padding: 0 1;
+                      border-title-color: $secondary; border-title-style: bold;
+                      scrollbar-color: $primary; }}
+    #detail-scroll:focus {{ border: round $secondary; }}
+    #status {{ height: 1; padding: 0 1; background: $background; color: $status-fg; }}
     #consumers {{ height: 1fr; }}
-    #consumer-detail-scroll {{ height: 1fr; border: round {K9S_BLUE}; padding: 0 1;
-                               border-title-color: {K9S_AQUA}; border-title-style: bold;
-                               scrollbar-color: {K9S_BLUE}; }}
-    #consumer-detail-scroll:focus {{ border: round {K9S_AQUA}; }}
+    #consumer-detail-scroll {{ height: 1fr; border: round $primary; padding: 0 1;
+                               border-title-color: $secondary; border-title-style: bold;
+                               scrollbar-color: $primary; }}
+    #consumer-detail-scroll:focus {{ border: round $secondary; }}
     #profiles {{ height: 1fr; }}
     #banner {{ height: 10; padding: 0 1; }}
     #banner-info {{ width: 1fr; padding-top: 1; }}
     #banner-logo {{ width: auto; }}
 
-    App.-prod Header {{ background: #5F0000; color: {K9S_WHITE}; }}
+    App.-prod Header {{ background: #5F0000; color: $foreground; }}
 
     ModalScreen {{ align: center middle; background: rgba(0, 0, 0, 0.6); }}
     EasterEggScreen {{ align: left top; background: {K9S_BLACK}; }}
     #egg {{ width: 100%; height: 100%; background: {K9S_BLACK}; }}
-    .dialog {{ width: 76; height: auto; max-height: 95%; background: {K9S_BLACK};
-               border: round {K9S_AQUA}; padding: 1 2; }}
-    .dialog-title {{ color: {K9S_ORANGE}; text-style: bold; margin-bottom: 1; }}
-    .dialog Label {{ color: {K9S_WHITE}; }}
-    .dialog Input {{ background: {K9S_BLACK}; color: {K9S_AQUA}; border: round {K9S_BLUE};
+    .dialog {{ width: 76; height: auto; max-height: 95%; background: $background;
+               border: round $secondary; padding: 1 2; }}
+    .dialog-title {{ color: $warning; text-style: bold; margin-bottom: 1; }}
+    .dialog Label {{ color: $foreground; }}
+    .dialog Input {{ background: $background; color: $secondary; border: round $primary;
                      margin-bottom: 0; }}
-    .dialog Input:focus {{ border: round {K9S_FUCHSIA}; }}
-    .dialog Checkbox {{ background: {K9S_BLACK}; color: {K9S_WHITE}; border: none;
+    .dialog Input:focus {{ border: round $accent; }}
+    .dialog Checkbox {{ background: $background; color: $foreground; border: none;
                         margin: 1 0 0 0; }}
     #form-status {{ height: auto; min-height: 1; margin: 1 0 0 0; }}
     #form, #addr-form, #queue-form {{ overflow-y: auto; }}
@@ -2390,28 +3057,37 @@ class ArtemisBrowserApp(App):
     #f-tls, #q-multicast {{ margin-top: 1; }}
     .dialog .spaced {{ margin-top: 1; }}
     #mgmt {{ height: 1fr; }}
+    #backup-tabs {{ height: 1fr; }}
+    #backup-tabs TabPane {{ padding: 0; }}
+    .backup-main {{ height: 1fr; }}
+    .backup-list {{ width: 60%; height: 1fr; background: $background; color: $secondary;
+                    border: round $primary; border-title-color: $secondary;
+                    border-title-style: bold; scrollbar-color: $primary; }}
+    .backup-list:focus {{ border: round $secondary; }}
+    .backup-side {{ width: 40%; border: round $primary; padding: 0 1; }}
+    #import-file {{ margin: 0 0; }}
     #send-form {{ width: 110; height: 95%; overflow-y: auto; }}
-    .dialog TextArea {{ background: {K9S_BLACK}; color: {K9S_AQUA}; border: round {K9S_BLUE}; }}
-    .dialog TextArea:focus {{ border: round {K9S_FUCHSIA}; }}
+    .dialog TextArea {{ background: $background; color: $secondary; border: round $primary; }}
+    .dialog TextArea:focus {{ border: round $accent; }}
     #s-props {{ height: 7; min-height: 4; }}
     #s-body {{ height: 1fr; min-height: 5; }}
     #send-status {{ height: auto; min-height: 1; margin: 1 0 0 0; }}
     #picker {{ width: 100; height: 85%; }}
-    #picker DirectoryTree {{ height: 1fr; background: {K9S_BLACK}; border: round {K9S_BLUE}; }}
-    #picker DirectoryTree:focus {{ border: round {K9S_AQUA}; }}
-    .hint {{ color: {K9S_PAPAYA}; width: 100%; }}
+    #picker DirectoryTree {{ height: 1fr; background: $background; border: round $primary; }}
+    #picker DirectoryTree:focus {{ border: round $secondary; }}
+    .hint {{ color: $status-fg; width: 100%; }}
     .buttons {{ height: auto; align-horizontal: right; }}
     .buttons Button {{ margin-left: 1; }}
     /* Symmetric rounded border: the default "tall" border is invisible at the bottom on black. */
-    Button {{ height: 3; min-width: 12; background: {K9S_BLACK}; color: {K9S_WHITE};
-              border: round {K9S_BLUE}; text-style: bold; }}
-    Button:hover {{ background: {K9S_DARK}; border: round {K9S_AQUA}; }}
-    Button:focus {{ background: {K9S_DARK}; border: round {K9S_FUCHSIA}; color: {K9S_AQUA};
+    Button {{ height: 3; min-width: 12; background: $background; color: $foreground;
+              border: round $primary; text-style: bold; }}
+    Button:hover {{ background: $panel; border: round $secondary; }}
+    Button:focus {{ background: $panel; border: round $accent; color: $secondary;
                     text-style: bold; }}
-    Button.-primary {{ border: round {K9S_AQUA}; color: {K9S_AQUA}; }}
-    Button.-error {{ border: round {K9S_RED}; color: {K9S_RED}; }}
-    Button.-primary:focus, Button.-error:focus {{ border: round {K9S_FUCHSIA}; }}
-    Button.-active {{ background: {K9S_BLUE}; border: round {K9S_BLUE}; }}
+    Button.-primary {{ border: round $secondary; color: $secondary; }}
+    Button.-error {{ border: round $error; color: $error; }}
+    Button.-primary:focus, Button.-error:focus {{ border: round $accent; }}
+    Button.-active {{ background: $primary; border: round $primary; }}
     """
 
     def __init__(self, page_size: int = 50, profile: str | None = None,
@@ -2485,6 +3161,24 @@ class ArtemisBrowserApp(App):
         self.sub_title = "profiles"
         self.set_class(False, "-prod")
 
+    # ---- themes: pick one with ctrl+p -> "Theme"; the choice is remembered in ui.json
+    def get_css_variables(self) -> dict[str, str]:
+        variables = super().get_css_variables()
+        # Our own variable for status lines; built-in themes don't define it.
+        variables.setdefault("status-fg", variables.get("foreground", K9S_WHITE))
+        return variables
+
+    def _theme_changed(self, theme: Theme) -> None:
+        ui = config.load_ui()
+        if ui.get("theme") != theme.name:
+            ui["theme"] = theme.name
+            config.save_ui(ui)
+        # Rich text (highlights, counts, detail headers) is coloured when drawn: redraw it.
+        for screen in self.screen_stack:
+            retheme = getattr(screen, "retheme", None)
+            if retheme and screen.is_mounted:
+                retheme()
+
     def on_mount(self) -> None:
         self.register_theme(
             Theme(
@@ -2500,9 +3194,12 @@ class ArtemisBrowserApp(App):
                 surface=K9S_BLACK,
                 panel=K9S_DARK,
                 dark=True,
+                variables={"status-fg": K9S_PAPAYA},
             )
         )
-        self.theme = "k9s"
+        saved = config.load_ui().get("theme")
+        self.theme = saved if saved in self.available_themes else "k9s"
+        self.theme_changed_signal.subscribe(self, self._theme_changed)
         self.sub_title = "profiles"
         self.push_screen(ProfileScreen(auto_connect=self.start_profile,
                                        open_form_if_empty=not self.adhoc))

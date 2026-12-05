@@ -152,6 +152,26 @@ def save_profiles(profiles: dict[str, dict[str, Any]], last: str | None,
     return save({"profiles": profiles, "last": last}, path)
 
 
+def ui_path() -> Path:
+    """ui.json next to config.dat: plain, non-secret UI preferences (e.g. the theme)."""
+    return default_path().with_name("ui.json")
+
+
+def load_ui() -> dict[str, Any]:
+    try:
+        data = json.loads(ui_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_ui(data: dict[str, Any]) -> None:
+    try:
+        ui_path().write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except OSError:
+        pass  # a preference that can't be saved is not worth an error
+
+
 def backup_unreadable(path: Path | None = None) -> Path | None:
     """Move an unreadable config aside (config.dat.bak) before writing a new one."""
     path = path or default_path()

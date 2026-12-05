@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -32,6 +33,10 @@ MESSAGE_TYPES = {
 
 class JolokiaError(Exception):
     """Error while talking to Jolokia / Artemis."""
+
+
+class JolokiaNotFound(JolokiaError):
+    """The MBean (or, for a wildcard read, every matching MBean) does not exist."""
 
 
 @dataclass
@@ -119,6 +124,27 @@ def _to_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def to_epoch_ms(value: Any) -> int | None:
+    """Timestamp as epoch milliseconds. Artemis returns either a number (ms) or, in newer
+    versions, an ISO-8601 string such as '2026-12-03T19:35:39+01:00'. None if unknown/zero."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value) or None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return int(float(text)) or None
+    except ValueError:
+        pass
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return int(dt.timestamp() * 1000)
+
+
 def _flatten_props(value: Any) -> dict[str, Any]:
     """Jolokia returns TabularData as a dict or a list of {key, value}."""
     out: dict[str, Any] = {}
@@ -185,7 +211,7 @@ def parse_message(raw: dict[str, Any]) -> MessageInfo:
     }
     return MessageInfo(
         message_id=raw.get("messageID"),
-        timestamp=_to_int(raw.get("timestamp"), 0) or None,
+        timestamp=to_epoch_ms(raw.get("timestamp")),
         priority=raw.get("priority"),
         durable=raw.get("durable"),
         type_name=type_name,
@@ -248,7 +274,11 @@ class JolokiaClient:
         except ValueError as exc:
             raise JolokiaError(f"No JSON from Jolokia: {resp.text[:300]}") from exc
         if isinstance(data, dict) and data.get("status", 200) != 200:
-            raise JolokiaError(data.get("error") or f"Jolokia-status {data.get('status')}")
+            error = data.get("error") or f"Jolokia-status {data.get('status')}"
+            if data.get("status") == 404 or "InstanceNotFoundException" in str(
+                    data.get("error_type", "")):
+                raise JolokiaNotFound(error)
+            raise JolokiaError(error)
         return data.get("value") if isinstance(data, dict) else data
 
     # --------------------------------------------------------------- broker/queue
@@ -282,7 +312,7 @@ class JolokiaClient:
             f"{DOMAIN}:broker={_quote(self.broker)},component=addresses,address=*,"
             "subcomponent=queues,routing-type=*,queue=*"
         )
-        value = self._post(
+        value = self._read_pattern(
             {
                 "type": "read",
                 "mbean": pattern,
@@ -395,6 +425,13 @@ class JolokiaClient:
     def broker_mbean(self) -> str:
         return f"{DOMAIN}:broker={_quote(self.broker)}"
 
+    def _read_pattern(self, payload: dict[str, Any]) -> Any:
+        """Wildcard read; no matching MBean (e.g. a broker without queues) is an empty result."""
+        try:
+            return self._post(payload)
+        except JolokiaNotFound:
+            return {}
+
     def _broker_exec(self, operation: str, arguments: list[Any]) -> Any:
         return self._post({"type": "exec", "mbean": self.broker_mbean,
                            "operation": operation, "arguments": arguments})
@@ -402,7 +439,7 @@ class JolokiaClient:
     def list_addresses(self) -> list[dict[str, Any]]:
         """Addresses with routing types, queue names and message count."""
         pattern = f"{DOMAIN}:broker={_quote(self.broker)},component=addresses,address=*"
-        value = self._post(
+        value = self._read_pattern(
             {
                 "type": "read",
                 "mbean": pattern,
@@ -450,6 +487,45 @@ class JolokiaClient:
             "max_consumers": _to_int(max_consumers, -1) if max_consumers is not None else -1,
             "purge_on_no_consumers": bool(value.get("PurgeOnNoConsumers", False)),
         }
+
+    def queue_definitions(self) -> dict[str, dict[str, Any]]:
+        """All queues with the settings needed to recreate them, keyed by queue name.
+
+        Read-only, one request (wildcard read). Used for backup/restore."""
+        pattern = (
+            f"{DOMAIN}:broker={_quote(self.broker)},component=addresses,address=*,"
+            "subcomponent=queues,routing-type=*,queue=*"
+        )
+        value = self._read_pattern(
+            {
+                "type": "read",
+                "mbean": pattern,
+                "attribute": ["RoutingType", "Filter", "Durable", "MaxConsumers",
+                              "PurgeOnNoConsumers", "Temporary", "InternalQueue"],
+                "config": {"ignoreErrors": True},
+            }
+        )
+        result: dict[str, dict[str, Any]] = {}
+        for mbean, attrs in (value or {}).items():
+            props = parse_object_name(mbean)
+            attrs = attrs if isinstance(attrs, dict) else {}
+            name = props.get("queue")
+            if not name:
+                continue
+            max_consumers = attrs.get("MaxConsumers")
+            result[name] = {
+                "name": name,
+                "address": props.get("address", ""),
+                "routing_type": str(attrs.get("RoutingType")
+                                    or props.get("routing-type", "")).upper(),
+                "filter": attrs.get("Filter") if isinstance(attrs.get("Filter"), str) else "",
+                "durable": bool(attrs.get("Durable", True)),
+                "max_consumers": _to_int(max_consumers, -1) if max_consumers is not None else -1,
+                "purge_on_no_consumers": bool(attrs.get("PurgeOnNoConsumers", False)),
+                "temporary": bool(attrs.get("Temporary", False)),
+                "internal": bool(attrs.get("InternalQueue", False)),
+            }
+        return result
 
     def create_address(self, name: str, routing_types: list[str]) -> Any:
         return self._broker_exec("createAddress(java.lang.String,java.lang.String)",

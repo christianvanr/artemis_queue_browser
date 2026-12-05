@@ -9,12 +9,13 @@ management API without consuming messages. See README.md for user-facing docs an
 - `artemis_browser/jolokia.py`: Jolokia HTTP client for Artemis.
 - `artemis_browser/config.py`: encrypted profile storage (`config.dat`; DPAPI on Windows,
   Fernet + `config.key` on Linux).
-- `start.cmd` / `start.sh`: create `.venv`, install `requirements.txt` and launch.
+- `install.cmd` / `install.sh`: create `.venv` and install `requirements.txt` (`--clean` rebuilds).
+- `start.cmd` / `start.sh`: launch; they call the installer when the venv is missing.
 
 ## Rules
 - Safety first: browsing must stay read-only (attributes + `browse()`). Sending, deleting and
   management actions only work when the profile explicitly allows them; keep it that way.
-- Never commit `config.dat`, `config.key`, `exports/` or `screenshots/` (secrets / business
+- Never commit `config.dat`, `config.key`, `exports/`, `backups/` or `screenshots/` (secrets / business
   data). They are in `.gitignore`.
 - Profiles are encrypted per machine: a `config.dat` from one laptop does not work on another.
 - Work on the `master` branch; the project is shared between laptops via GitHub
@@ -23,7 +24,7 @@ management API without consuming messages. See README.md for user-facing docs an
 
 ## Claude Code setup
 - `.claude/settings.json` (shared, in git): allowed read-only commands and a deny list that
-  keeps Claude away from `config.dat`, `config.key`, `exports/` and `screenshots/`.
+  keeps Claude away from `config.dat`, `config.key`, `exports/`, `backups/` and `screenshots/`.
 - `.claude/settings.local.json` is personal per laptop and ignored by git.
 - Memory is stored per laptop and does not sync: put anything every laptop needs in this file.
 - Check a change with `python -m py_compile artemis_browser/*.py`; the app itself needs a

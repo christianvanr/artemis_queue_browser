@@ -46,9 +46,7 @@ mode con: cols=%COLS% lines=%LINES% >nul 2>nul
 
 :run
 if not exist ".venv\Scripts\python.exe" (
-    echo Creating virtual environment...
-    python -m venv .venv || goto failed
-    ".venv\Scripts\python.exe" -m pip install -q -r requirements.txt || goto failed
+    call "%~dp0install.cmd" --no-pause || goto failed
 )
 call .venv\Scripts\activate.bat
 

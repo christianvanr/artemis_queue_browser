@@ -44,9 +44,12 @@ def main() -> int:
                  "broker": args.broker or os.getenv("ARTEMIS_BROKER"),
                  "insecure": args.insecure}
 
-    ArtemisBrowserApp(page_size=max(1, args.page_size), profile=args.profile,
-                      adhoc=adhoc).run()
-    return 0
+    app = ArtemisBrowserApp(page_size=max(1, args.page_size), profile=args.profile,
+                            adhoc=adhoc)
+    app.run()
+    # Textual sets return_code 1 after a crash; pass it on so start.cmd/start.sh pause
+    # and the traceback stays readable.
+    return app.return_code or 0
 
 
 if __name__ == "__main__":

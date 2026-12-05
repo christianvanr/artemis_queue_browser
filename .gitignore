@@ -3,11 +3,19 @@ config.dat
 config.dat.bak
 config.key
 config.tmp
+# Per-laptop UI preferences (theme)
+ui.json
 *.tmp
 
 # --- Exported messages (may contain business data) ---
 exports/
 screenshots/
+# Backups of address/queue definitions (broker structure of customer environments)
+backups/
+
+# --- Captured error output (tracebacks can contain message bodies) ---
+fout.txt
+*.log
 
 
 # --- Python environments ---

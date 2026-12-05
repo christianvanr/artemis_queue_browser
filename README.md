@@ -11,18 +11,31 @@ explicitly allow it (see [Sending messages](#sending-messages) and
 
 | File | Purpose |
 |---|---|
+| `install.cmd` / `install.sh` | create the virtual environment and install packages |
 | `start.cmd` / `start.sh` | start on Windows / Linux |
 | `artemis_browser/` | the program code |
 | `requirements.txt` | Python packages |
 | `config.dat` (+ `config.key` on Linux) | your profiles, encrypted (created automatically) |
+| `ui.json` | UI preferences such as the chosen theme (per laptop, not in git) |
 | `.venv/` | Python environment (created automatically) |
 | `exports/` | message bodies you export with `e` |
+| `backups/` | backups of address/queue definitions (`b`) |
 | `.gitignore` | keeps secrets and generated files out of git |
+
+## Installing
+
+Requires Python 3.9 or newer (Windows: python.org or `winget install Python.Python.3.12`;
+Debian/Ubuntu: `sudo apt install python3 python3-venv`).
+
+Windows: double-click `install.cmd`. Linux: `bash install.sh`. This creates the virtual
+environment (`.venv`) and installs `requirements.txt`. Run it again after a `git pull` that
+changed `requirements.txt`; add `--clean` to rebuild the environment from scratch.
+`start.cmd` / `start.sh` also run the installer automatically if the environment is missing.
 
 ## Starting
 
 Windows: double-click `start.cmd`. Linux: `./start.sh` (after copying, run
-`chmod +x start.sh` once). The virtual environment is created automatically on first start.
+`chmod +x start.sh` once).
 
 `start.cmd` restarts itself as administrator and opens Windows Terminal; the window size is
 set at the top of the script (`COLS` / `LINES`, the same in `start.sh`).
@@ -60,6 +73,7 @@ must all match (`boomi out`), `*` is a wildcard (`sap*retry`). Matches are highl
 
 **Queue list**: `↑/↓` select · `Enter` open · `/` filter · `Esc` clear filter ·
 `i` show/hide internal queues · `c` consumers of the queue · `m` management (only when allowed) ·
+`b` backup/restore ·
 `p` profiles · `r` refresh · `q` quit
 
 **Messages**: `↑/↓` message · `n`/`PgDn` next page · `p`/`PgUp` previous ·
@@ -84,6 +98,10 @@ in input fields and text areas it copies their own selection. On Windows the tex
 onto the clipboard; elsewhere through the terminal (OSC 52, works in most terminals). To use
 the terminal's own selection instead, hold `Shift` while dragging (Windows Terminal and most
 Linux terminals). For a complete, unwrapped body use `c` in the message list.
+
+**Themes**: `Ctrl+P` opens the command palette; choose "Theme" to switch (k9s is the default).
+All colours follow the theme, including body highlighting on light themes. The choice is
+remembered in `ui.json`.
 
 ## Sending messages
 
@@ -129,6 +147,8 @@ every address with its queues indented below it.
 - `a` new address: name plus ANYCAST and/or MULTICAST.
 - `n` new queue: name, address (prefilled from the selection; created when it does not exist),
   multicast/anycast, durable, purge on no consumers, filter (JMS selector) and max consumers.
+  Queue names are unique on the whole broker, also across addresses: the same name cannot be
+  used on two addresses. The form says on which address a name is already in use.
 - `c` copy the selected address or queue. The name is prefixed with `copy_` and can be changed.
   - Copying a **queue** takes over its address, routing type, filter, durable flag, max consumers
     and purge setting. Anycast queues on the same address share the messages, so give the copy
@@ -142,6 +162,32 @@ every address with its queues indented below it.
 - `i` show/hide internal addresses · `r` refresh · `F2` save in the forms · `Esc` back.
 - Every change asks for confirmation (**PRODUCTION** in red, **No** selected by default). The
   profile's user needs the management permissions (`createAddress`, `createDurableQueue`, ...).
+
+## Backup and restore (addresses and queues)
+
+Press `b` in the queue list or the management screen. The window has two tabs, `1` Backup and
+`2` Restore (switch with those keys). Every address is listed with its queues indented below
+it, each with a checkbox (`space` toggles, `a` all, `n` none, `i` show/hide internal
+addresses). Toggling an address toggles its queues as well. `Tab` moves top to bottom between
+the backup file (restore tab) and the list.
+
+- **Export (backup)**: writes the selected address and queue *definitions* to
+  `backups/<profile>_<date-time>.json` (routing types, filter, durable, max consumers, purge on
+  no consumers). Messages are not included. Export only reads, so it works on every profile.
+  Internal and temporary addresses/queues are not selected by default. Press `e` to export.
+- **Import (restore)**: choose a file from `backups/` at the top. Press `R` (shift+r); a
+  confirmation lists what will be created (**PRODUCTION** in red). Restore needs
+  **Allow management** in the profile.
+  - A missing queue on an existing address is restored (the address is left as it is); a
+    missing address is created first. Queue names are unique per broker in Artemis, so a queue
+    whose name is already used on *another* address cannot be restored and is tagged
+    *ignored (name already used on address …)*. If the broker refuses a queue, the restore
+    reports it and continues with the rest; afterwards it checks that every queue really exists.
+  - Existing addresses and queues stay visible, tagged *ignored (already exists)*; they cannot
+    be selected and are never changed.
+
+Backups are plain JSON and contain no passwords, so you can copy them to another laptop or
+use them to set up another environment.
 
 ## Notes
 
