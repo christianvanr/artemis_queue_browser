@@ -20,3 +20,11 @@ management API without consuming messages. See README.md for user-facing docs an
 - Work on the `master` branch; the project is shared between laptops via GitHub
   (`git pull` before starting, `git push` when done).
 - Keep README.md in sync when keys or features change.
+
+## Claude Code setup
+- `.claude/settings.json` (shared, in git): allowed read-only commands and a deny list that
+  keeps Claude away from `config.dat`, `config.key`, `exports/` and `screenshots/`.
+- `.claude/settings.local.json` is personal per laptop and ignored by git.
+- Memory is stored per laptop and does not sync: put anything every laptop needs in this file.
+- Check a change with `python -m py_compile artemis_browser/*.py`; the app itself needs a
+  real Artemis broker and a profile, so run it via `start.cmd` / `start.sh`.

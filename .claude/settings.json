@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git fetch:*)",
+      "Bash(git pull:*)",
+      "Bash(git branch:*)",
+      "Bash(python -m py_compile:*)",
+      "Bash(.venv/Scripts/python.exe -m py_compile:*)",
+      "Bash(.venv/bin/python -m py_compile:*)",
+      "Bash(python -m pip install -r requirements.txt)",
+      "PowerShell(git status:*)",
+      "PowerShell(git diff:*)",
+      "PowerShell(git log:*)",
+      "PowerShell(git fetch:*)",
+      "PowerShell(git pull:*)"
+    ],
+    "deny": [
+      "Read(./config.dat)",
+      "Read(./config.dat.bak)",
+      "Read(./config.key)",
+      "Read(./config.tmp)",
+      "Read(./exports/**)",
+      "Read(./screenshots/**)",
+      "Edit(./config.dat)",
+      "Edit(./config.key)"
+    ]
+  }
+}
