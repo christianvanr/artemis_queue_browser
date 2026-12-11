@@ -81,6 +81,12 @@ Ad hoc without a profile is also possible: `--url ... --user ...` (the password 
 
 ## Keys
 
+**Help**: `F1` (or `?` outside input fields) opens an overview of the hotkeys of the current
+screen; `Esc`, `F1` or `?` closes it. `F1 Help` is also always shown in the footer.
+
+**Broker configuration** (`x` in management): search with `/`, `Ctrl+F` or `F4` (works from
+the text as well), `Enter`/`n`/`F3` next match, `N`/`Shift+F3` previous, `Esc` back.
+
 **Filter** (`/`): "contains" match on queue and address name, case-insensitive. Multiple words
 must all match (`boomi out`), `*` is a wildcard (`sap*retry`). Matches are highlighted.
 
@@ -175,6 +181,10 @@ every address with its queues indented below it.
 - `D`/`Delete` delete the selected address or queue. Deleting an address also deletes its queues
   and their messages; the confirmation shows how many. Deleting a queue disconnects its
   consumers.
+- `x` broker configuration: read-only view of the active configuration (all attributes of the
+  broker MBean plus the default address settings). Artemis does not expose the `broker.xml` file
+  itself over Jolokia, so this is the running configuration, not the raw XML.
+  `/` searches in it (case-insensitive, live while typing); `Enter`/`n` jumps to the next match, `N` to the previous, `Esc` leaves the search box.
 - `i` show/hide internal addresses · `r` refresh · `F2` save in the forms · `Esc` back.
 - Every change asks for confirmation (**PRODUCTION** in red, **No** selected by default). The
   profile's user needs the management permissions (`createAddress`, `createDurableQueue`, ...).

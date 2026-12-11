@@ -436,6 +436,21 @@ class JolokiaClient:
         return self._post({"type": "exec", "mbean": self.broker_mbean,
                            "operation": operation, "arguments": arguments})
 
+    def broker_config(self) -> dict[str, Any]:
+        """Active broker configuration as exposed over JMX (read-only).
+
+        Artemis does not publish the broker.xml file itself; this collects every attribute of
+        the broker MBean plus the default address settings ('#'), which together describe the
+        running configuration."""
+        attrs = self._post({"type": "read", "mbean": self.broker_mbean,
+                            "config": {"ignoreErrors": True}})
+        result: dict[str, Any] = dict(attrs) if isinstance(attrs, dict) else {}
+        try:
+            result["AddressSettings(#)"] = self._broker_exec("getAddressSettingsAsJSON", ["#"])
+        except JolokiaError:
+            pass
+        return result
+
     def list_addresses(self) -> list[dict[str, Any]]:
         """Addresses with routing types, queue names and message count."""
         pattern = f"{DOMAIN}:broker={_quote(self.broker)},component=addresses,address=*"

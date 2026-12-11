@@ -45,6 +45,7 @@ from textual.widgets import (
 )
 from textual.content import Content
 from textual.widgets.selection_list import Selection
+from textual.widgets.text_area import Selection as TASelection
 
 from . import __author__, __coauthor__, __version__, config
 from .jolokia import (TRUNCATED_RE, JolokiaClient, JolokiaError, MessageInfo, QueueInfo,
@@ -1639,9 +1640,13 @@ class ManagementScreen(Screen):
         Binding("D,delete", "delete", "Delete"),
         Binding("i", "toggle_internal", "Internal"),
         Binding("b", "backup", "Backup/restore"),
+        Binding("x", "broker_config", "Broker config"),
         Binding("r", "refresh", "Refresh"),
         Binding("q", "app.quit", "Quit"),
     ]
+
+    def action_broker_config(self) -> None:
+        self.app.push_screen(BrokerConfigScreen())
 
     def action_backup(self) -> None:
         self._refresh_on_resume = True
@@ -2034,6 +2039,138 @@ def prod_tag() -> str:
     except Exception:  # noqa: BLE001
         return ""
     return "[bold red]PRODUCTION[/]  " if is_prod(profile) else ""
+
+
+class BrokerConfigScreen(Screen):
+    """Read-only view of the active broker configuration (what broker.xml resulted in).
+
+    Artemis does not expose the file itself over Jolokia, so this lists the broker MBean
+    attributes (journal, acceptors, limits, ...) and the default address settings."""
+
+    BINDINGS = [
+        Binding("escape", "back", "Back"),
+        Binding("r", "refresh", "Refresh"),
+        Binding("/,ctrl+f,f4", "focus_search", "Search", priority=True),
+        Binding("n,f3", "find_next", "Next match"),
+        Binding("N,shift+f3", "find_prev", "Previous match"),
+        Binding("q", "app.quit", "Quit"),
+    ]
+    HELP = "Search: type in the box, matches are selected as you type; Enter jumps to the next match."
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield Input(placeholder="/ or Ctrl+F search: text in the configuration · Enter = next match · "
+                    "n / N = next / previous", id="bc-search")
+        yield TextArea("", id="broker-config", read_only=True, soft_wrap=False)
+        yield Static("", id="status")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.title = "Broker configuration"
+        self.query_one("#broker-config", TextArea).focus()
+        self.action_refresh()
+
+    @property
+    def client(self) -> JolokiaClient:
+        return self.app.client  # type: ignore[attr-defined]
+
+    def action_refresh(self) -> None:
+        self.query_one("#status", Static).update("Loading broker configuration…")
+        self.load()
+
+    @work(thread=True, exclusive=True, group="brokercfg")
+    def load(self) -> None:
+        try:
+            cfg = self.client.broker_config()
+        except JolokiaError as exc:
+            self.app.call_from_thread(self.query_one("#status", Static).update,
+                                      f"[red]Error:[/] {exc}")
+            return
+        self.app.call_from_thread(self._loaded, cfg)
+
+    def action_focus_search(self) -> None:
+        box = self.query_one("#bc-search", Input)
+        box.focus()
+        box.select_all()
+
+    def action_back(self) -> None:
+        if self.query_one("#bc-search", Input).has_focus:
+            self.query_one("#broker-config", TextArea).focus()
+        else:
+            self.app.pop_screen()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "bc-search":
+            self._find(1)
+            self.query_one("#broker-config", TextArea).focus()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "bc-search":
+            self._find(1, from_start=True)
+
+    def action_find_next(self) -> None:
+        self._find(1)
+
+    def action_find_prev(self) -> None:
+        self._find(-1)
+
+    def _find(self, step: int, from_start: bool = False) -> None:
+        """Select the next/previous case-insensitive match (wraps around)."""
+        needle = self.query_one("#bc-search", Input).value.lower()
+        area = self.query_one("#broker-config", TextArea)
+        status = self.query_one("#status", Static)
+        if not needle:
+            return
+        text = area.text.lower()
+        starts, pos = [], 0
+        for ln in text.split("\n"):
+            starts.append(pos)
+            pos += len(ln) + 1
+        sel = area.selection
+        row, col = sel.start if (from_start or step < 0) else sel.end
+        cur = starts[min(row, len(starts) - 1)] + col
+        if step > 0:
+            idx = text.find(needle, cur)
+        else:
+            idx = text.rfind(needle, 0, cur)
+        wrapped = idx < 0
+        if wrapped:
+            idx = text.find(needle) if step > 0 else text.rfind(needle)
+        if idx < 0:
+            status.update(f"[red]Not found:[/] {needle}")
+            return
+
+        def loc(offset: int) -> tuple[int, int]:
+            r = max(i for i, st in enumerate(starts) if st <= offset)
+            return r, offset - starts[r]
+
+        area.selection = TASelection(loc(idx), loc(idx + len(needle)))
+        area.scroll_cursor_visible()
+        status.update(f"'{needle}': {text.count(needle)} matches" + (" (wrapped)" if wrapped else ""))
+
+    @staticmethod
+    def _fmt(value: Any) -> str:
+        if isinstance(value, str) and value.lstrip()[:1] in ("[", "{"):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+        if isinstance(value, (dict, list)):
+            return json.dumps(value, indent=2, ensure_ascii=False, default=str)
+        return str(value)
+
+    def _loaded(self, cfg: dict[str, Any]) -> None:
+        lines = []
+        for key in sorted(cfg, key=str.lower):
+            text = self._fmt(cfg[key])
+            if "\n" in text:
+                lines.append(f"{key}:\n    " + text.replace("\n", "\n    "))
+            else:
+                lines.append(f"{key}: {text}")
+        self.query_one("#broker-config", TextArea).text = "\n".join(lines)
+        self.query_one("#status", Static).update(
+            f"{len(cfg)} settings from the broker MBean (read-only; broker.xml itself is not "
+            "exposed by Artemis)")
 
 
 class BackupScreen(Screen):
@@ -2652,6 +2789,66 @@ class EasterEggScreen(ModalScreen[None]):
         self.query_one("#egg", Static).update(text)
 
 
+KEY_NAMES = {"escape": "Esc", "pagedown": "PgDn", "pageup": "PgUp", "delete": "Del",
+             "enter": "Enter", "tab": "Tab", "shift+tab": "Shift+Tab", "space": "Space",
+             "left": "←", "right": "→", "up": "↑", "down": "↓", "question_mark": "?",
+             "slash": "/"}  # shown space-separated when a action has several keys
+
+
+def _key_label(key: str) -> str:
+    parts = []
+    for part in key.split("+"):
+        part = KEY_NAMES.get(part, part)
+        if part in ("ctrl", "shift", "alt"):
+            part = part.capitalize()
+        elif len(part) > 1 and part[0] == "f" and part[1:].isdigit():
+            part = part.upper()
+        parts.append(part)
+    return "+".join(parts)
+
+
+class HelpScreen(ModalScreen[None]):
+    """Overview of the hotkeys of the screen that was open when help was requested."""
+
+    BINDINGS = [Binding("escape,f1,question_mark,q", "close", "Close", priority=True)]
+
+    def __init__(self, screen: Screen) -> None:
+        super().__init__()
+        self.target = screen
+
+    def _rows(self) -> list[tuple[str, str]]:
+        rows: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        bindings = list(getattr(self.target, "BINDINGS", [])) + list(self.app.BINDINGS)
+        for b in bindings:
+            if not isinstance(b, Binding) or not b.description or b.description in seen:
+                continue
+            seen.add(b.description)
+            keys = "  ".join(_key_label(k.strip()) for k in b.key.split(","))
+            rows.append((keys, b.description))
+        return rows
+
+    def compose(self) -> ComposeResult:
+        name = (self.target.title or type(self.target).__name__) if hasattr(self.target, "title") \
+            else type(self.target).__name__
+        table = Table.grid(padding=(0, 2))
+        table.add_column(style="bold cyan", no_wrap=True)
+        table.add_column()
+        for keys, desc in self._rows():
+            table.add_row(keys, desc)
+        extra = getattr(self.target, "HELP", "")
+        with Vertical(classes="dialog", id="help"):
+            yield Label(f"Help: {escape(str(name))}", classes="dialog-title")
+            with VerticalScroll():
+                yield Static(table)
+                if extra:
+                    yield Static("\n" + escape(extra))
+            yield Label("\nEsc / F1 / ? = close", classes="spaced")
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
 class ConfirmScreen(ModalScreen[bool]):
     BINDINGS = [
         Binding("y", "answer(True)", "Yes"),
@@ -3057,7 +3254,11 @@ def windows_clipboard(text: str) -> None:
 class ArtemisBrowserApp(App):
     TITLE = "Artemis Queue Browser"
     # ctrl+c copies (mouse selection or table row) instead of Textual's "how to quit" hint.
-    BINDINGS = [Binding("ctrl+c", "copy", "Copy", show=False, priority=True)]
+    BINDINGS = [
+        Binding("ctrl+c", "copy", "Copy", show=False, priority=True),
+        Binding("f1", "help", "Help", priority=True),
+        Binding("question_mark", "help", "Help", show=False),
+    ]
     # k9s-style colours: black, aqua rows, dodgerblue borders, orange title.
     CSS = f"""
     Screen {{ background: $background; }}
@@ -3209,6 +3410,11 @@ class ArtemisBrowserApp(App):
         self.sub_title = client.endpoint
         self.set_class(is_prod(name), "-prod")
         self.push_screen(QueueScreen())
+
+    def action_help(self) -> None:
+        if isinstance(self.screen, HelpScreen):
+            return
+        self.push_screen(HelpScreen(self.screen))
 
     # ---- copying: ctrl+c copies the text selected with the mouse, or else the highlighted table row
     def action_copy(self) -> None:
