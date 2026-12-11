@@ -73,6 +73,13 @@ K9S_WHITE = "#F0F0F0"
 K9S_RED = "#FF4500"
 K9S_YELLOW = "#FFFF00"
 
+# Midnight Commander (classic DOS palette).
+MC_BLUE = "#0000AA"
+MC_CYAN = "#00AAAA"
+MC_BLACK = "#000000"
+MC_YELLOW = "#FFFF55"
+MC_THEME = "midnight-commander"
+
 # Colour roles used in Rich text, taken from the active Textual theme (k9s values as fallback,
 # e.g. when nothing is running yet). "status-fg" is our own variable, see get_css_variables.
 _ROLE_FALLBACK = {
@@ -3088,6 +3095,36 @@ class ArtemisBrowserApp(App):
     Button.-error {{ border: round $error; color: $error; }}
     Button.-primary:focus, Button.-error:focus {{ border: round $accent; }}
     Button.-active {{ background: $primary; border: round $primary; }}
+
+    /* Midnight Commander theme: double-line panels, black-on-cyan cursor, menu and key bar. */
+    App.-mc Header {{ background: {MC_CYAN}; color: {MC_BLACK}; }}
+    App.-mc.-prod Header {{ background: #AA0000; color: #FFFFFF; }}
+    App.-mc Footer, App.-mc FooterKey {{ background: {MC_BLACK}; }}
+    App.-mc FooterKey .footer-key--key {{ background: {MC_BLACK}; color: #FFFFFF; }}
+    App.-mc FooterKey .footer-key--description {{ background: {MC_CYAN}; color: {MC_BLACK};
+                                                  text-style: none; }}
+    App.-mc DataTable, App.-mc #detail-scroll, App.-mc #consumer-detail-scroll,
+    App.-mc .backup-list, App.-mc .backup-side, App.-mc #picker DirectoryTree,
+    App.-mc #filter, App.-mc .dialog Input, App.-mc .dialog TextArea {{
+        border: double $foreground; border-title-color: $foreground; }}
+    App.-mc DataTable:focus, App.-mc #detail-scroll:focus,
+    App.-mc #consumer-detail-scroll:focus, App.-mc .backup-list:focus,
+    App.-mc #picker DirectoryTree:focus, App.-mc #filter:focus,
+    App.-mc .dialog Input:focus, App.-mc .dialog TextArea:focus {{
+        border: double #FFFFFF; border-title-color: {MC_BLACK};
+        border-title-background: {MC_CYAN}; }}
+    App.-mc DataTable {{ color: $foreground; }}
+    App.-mc DataTable > .datatable--header {{ color: $warning; }}
+    App.-mc DataTable > .datatable--cursor {{ background: {MC_CYAN}; color: {MC_BLACK}; }}
+    App.-mc .dialog {{ border: double #FFFFFF; }}
+    App.-mc .dialog-title {{ color: {MC_YELLOW}; }}
+    App.-mc Button {{ height: 1; min-width: 10; border: none; background: #AAAAAA;
+                      color: {MC_BLACK}; }}
+    App.-mc Button:hover, App.-mc Button:focus, App.-mc Button.-active {{
+        border: none; background: {MC_CYAN}; color: {MC_BLACK}; }}
+    App.-mc Button.-error {{ border: none; background: #AA0000; color: #FFFFFF; }}
+    App.-mc Button.-error:focus {{ border: none; background: #FF5555; color: {MC_BLACK}; }}
+    App.-mc .buttons {{ margin-top: 1; }}
     """
 
     def __init__(self, page_size: int = 50, profile: str | None = None,
@@ -3169,6 +3206,7 @@ class ArtemisBrowserApp(App):
         return variables
 
     def _theme_changed(self, theme: Theme) -> None:
+        self.set_class(theme.name == MC_THEME, "-mc")
         ui = config.load_ui()
         if ui.get("theme") != theme.name:
             ui["theme"] = theme.name
@@ -3197,8 +3235,34 @@ class ArtemisBrowserApp(App):
                 variables={"status-fg": K9S_PAPAYA},
             )
         )
+        self.register_theme(
+            Theme(
+                name=MC_THEME,
+                primary="#55FFFF",
+                secondary=MC_YELLOW,
+                accent="#55FF55",
+                warning=MC_YELLOW,
+                error="#FF5555",
+                success="#55FF55",
+                foreground="#C0C0C0",
+                background=MC_BLUE,
+                surface=MC_BLUE,
+                panel="#000080",
+                dark=True,
+                variables={
+                    "status-fg": "#FFFFFF",
+                    "block-cursor-background": MC_CYAN,
+                    "block-cursor-foreground": MC_BLACK,
+                    "block-cursor-text-style": "none",
+                    "input-selection-background": f"{MC_CYAN} 60%",
+                    "scrollbar": MC_CYAN,
+                    "scrollbar-background": "#000080",
+                },
+            )
+        )
         saved = config.load_ui().get("theme")
         self.theme = saved if saved in self.available_themes else "k9s"
+        self.set_class(self.theme == MC_THEME, "-mc")
         self.theme_changed_signal.subscribe(self, self._theme_changed)
         self.sub_title = "profiles"
         self.push_screen(ProfileScreen(auto_connect=self.start_profile,

@@ -41,6 +41,17 @@ if [ "$CLEAN" = 1 ] && [ -d "$VENV" ]; then
     rm -rf "$VENV"
 fi
 
+# Debian/Ubuntu ship Python without venv/ensurepip: install python3-venv with apt when needed.
+if ! "$PY" -c 'import venv, ensurepip' >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+    PYVER="$("$PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+    SUDO=""
+    if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+    echo "python3-venv is missing; installing it with apt (may ask for your sudo password) ..."
+    $SUDO apt-get update -qq || true
+    $SUDO apt-get install -y python3-venv "python$PYVER-venv" ||
+        $SUDO apt-get install -y python3-venv || true
+fi
+
 if [ ! -x "$VENV/bin/python" ]; then
     echo "Creating virtual environment in $VENV ..."
     if ! "$PY" -m venv "$VENV"; then

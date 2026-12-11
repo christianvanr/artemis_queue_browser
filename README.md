@@ -25,7 +25,8 @@ explicitly allow it (see [Sending messages](#sending-messages) and
 ## Installing
 
 Requires Python 3.9 or newer (Windows: python.org or `winget install Python.Python.3.12`;
-Debian/Ubuntu: `sudo apt install python3 python3-venv`).
+Debian/Ubuntu: `sudo apt install python3`; `install.sh` installs `python3-venv` itself with apt
+when it is missing, asking for your sudo password).
 
 Windows: double-click `install.cmd`. Linux: `bash install.sh`. This creates the virtual
 environment (`.venv`) and installs `requirements.txt`. Run it again after a `git pull` that
@@ -100,6 +101,8 @@ the terminal's own selection instead, hold `Shift` while dragging (Windows Termi
 Linux terminals). For a complete, unwrapped body use `c` in the message list.
 
 **Themes**: `Ctrl+P` opens the command palette; choose "Theme" to switch (k9s is the default).
+Besides the built-in Textual themes there is `midnight-commander`: blue panels with double-line
+borders, a black-on-cyan cursor, a cyan menu bar and an MC-style key bar.
 All colours follow the theme, including body highlighting on light themes. The choice is
 remembered in `ui.json`.
 
