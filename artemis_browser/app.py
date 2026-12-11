@@ -1044,6 +1044,7 @@ CONSUMER_COLUMNS = [
     ("ID", ("id", "consumerID"), False),
     ("Client ID", ("clientID",), False),
     ("User", ("validatedUser", "user"), False),
+    ("Type", ("_kind",), False),
     ("Protocol", ("protocol",), False),
     ("Remote address", ("remoteAddress",), False),
     ("Since", ("creationTime",), True),
@@ -1067,6 +1068,37 @@ def consumer_value(row: dict, keys: tuple[str, ...], is_time: bool) -> str:
                 return "" if ms is not None or str(value).strip() == "0" else str(value)
             return str(value)
     return ""
+
+
+def describe_consumer(row: dict, queue: QueueInfo, flags: dict) -> dict[str, str]:
+    """Derived info: what kind of consumer/subscription this is (not in the Artemis response)."""
+    routing = str(flags.get("RoutingType") or queue.routing_type or "").upper()
+    durable = flags.get("Durable")
+    temporary = bool(flags.get("Temporary", False))
+    if str(row.get("browseOnly", "")).lower() == "true":
+        kind = "browser (browse only)"
+    elif routing == "MULTICAST":
+        kind = "non-durable subscription" if (temporary or durable is False) else "durable subscription"
+    elif routing == "ANYCAST":
+        kind = "queue consumer"
+    else:
+        kind = ""
+    info = {"_kind": kind}
+    if routing:
+        info["Routing type"] = routing + {"MULTICAST": " (topic)", "ANYCAST": " (point-to-point)"}.get(routing, "")
+    if durable is not None:
+        info["Queue durable"] = "yes" if durable else "no"
+    if flags:
+        info["Queue temporary"] = "yes" if temporary else "no"
+        max_c = flags.get("MaxConsumers")
+        if max_c is not None:
+            info["Max consumers"] = "unlimited" if max_c == -1 else str(max_c)
+        if flags.get("Filter"):
+            info["Queue filter"] = str(flags["Filter"])
+    if kind.endswith("subscription") and "." in queue.name:
+        client_id, _, sub = queue.name.partition(".")
+        info["Subscription name"] = f"{sub}  (clientID {client_id})"
+    return info
 
 
 class ConsumersScreen(Screen):
@@ -1121,6 +1153,12 @@ class ConsumersScreen(Screen):
         except JolokiaError as exc:
             self.app.call_from_thread(self.set_status, f"[red]Error:[/] {exc}")
             return
+        try:
+            flags = self.client.queue_flags(self.queue)
+        except JolokiaError:
+            flags = {}
+        for row in consumers:
+            row.update(describe_consumer(row, self.queue, flags))
         self.app.call_from_thread(self._set_consumers, consumers)
 
     def _set_consumers(self, consumers: list[dict]) -> None:
@@ -1157,7 +1195,12 @@ class ConsumersScreen(Screen):
         grid = Table.grid(padding=(0, 2))
         grid.add_column(style=f"bold {tc('primary')}", no_wrap=True)
         grid.add_column()
-        for key in sorted(row):
+        derived = [k for k in row if k[:1].isupper()]
+        if row.get("_kind"):
+            grid.add_row("Kind", Text(row["_kind"], style="bold"))
+        for key in derived:
+            grid.add_row(key, str(row[key]))
+        for key in sorted(k for k in row if k not in derived and k != "_kind"):
             value = row[key]
             if key.endswith("Time"):
                 ms = to_epoch_ms(value)
@@ -2613,6 +2656,9 @@ class ConfirmScreen(ModalScreen[bool]):
     BINDINGS = [
         Binding("y", "answer(True)", "Yes"),
         Binding("n,escape", "answer(False)", "No"),
+        Binding("left,up,shift+tab", "move_focus(-1)", "Previous", show=False),
+        Binding("right,down,tab", "move_focus(1)", "Next", show=False),
+        Binding("enter", "press_focused", "Select", show=False, priority=True),
     ]
 
     def __init__(self, question: str) -> None:
@@ -2635,6 +2681,16 @@ class ConfirmScreen(ModalScreen[bool]):
 
     def action_answer(self, value: bool) -> None:
         self.dismiss(value)
+
+    def action_move_focus(self, step: int) -> None:
+        # Arrow keys / Tab toggle between the two buttons.
+        other = "#no" if self.focused is not None and self.focused.id == "yes" else "#yes"
+        self.query_one(other, Button).focus()
+
+    def action_press_focused(self) -> None:
+        # Enter confirms whichever button has focus (default: No).
+        focused = self.focused
+        self.dismiss(isinstance(focused, Button) and focused.id == "yes")
 
 
 class ProfileForm(ModalScreen[tuple[str | None, str, dict] | None]):

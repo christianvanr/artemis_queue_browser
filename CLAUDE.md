@@ -10,6 +10,8 @@ management API without consuming messages. See README.md for user-facing docs an
 - `artemis_browser/config.py`: encrypted profile storage (`config.dat`; DPAPI on Windows,
   Fernet + `config.key` on Linux).
 - `install.cmd` / `install.sh`: create `.venv` and install `requirements.txt` (`--clean` rebuilds).
+- `build.cmd` / `build.sh`: PyInstaller `--onefile` build via `run_artemis_browser.py` into `dist/`
+  (per OS, no cross-compiling). Frozen builds use the executable's folder as `config.PROGRAM_DIR`.
 - `start.cmd` / `start.sh`: launch; they call the installer when the venv is missing.
 
 ## Rules

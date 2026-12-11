@@ -28,7 +28,12 @@ class ConfigError(Exception):
     """Config exists but is unreadable or cannot be decrypted."""
 
 
-PROGRAM_DIR = Path(__file__).resolve().parent.parent
+# Program folder: next to the executable when built with PyInstaller (build.cmd / build.sh;
+# __file__ would then point to a temporary folder), otherwise the project folder.
+if getattr(sys, "frozen", False):
+    PROGRAM_DIR = Path(sys.executable).resolve().parent
+else:
+    PROGRAM_DIR = Path(__file__).resolve().parent.parent
 
 
 def default_path() -> Path:

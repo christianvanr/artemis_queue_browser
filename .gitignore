@@ -45,3 +45,4 @@ desktop.ini
 # --- Claude Code: personal, per-laptop settings (shared ones live in .claude/settings.json) ---
 .claude/settings.local.json
 .claude/worktrees/
+*.spec

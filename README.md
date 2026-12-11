@@ -13,6 +13,7 @@ explicitly allow it (see [Sending messages](#sending-messages) and
 |---|---|
 | `install.cmd` / `install.sh` | create the virtual environment and install packages |
 | `start.cmd` / `start.sh` | start on Windows / Linux |
+| `build.cmd` / `build.sh` | build a single-file executable in `dist/` (PyInstaller) |
 | `artemis_browser/` | the program code |
 | `requirements.txt` | Python packages |
 | `config.dat` (+ `config.key` on Linux) | your profiles, encrypted (created automatically) |
@@ -32,6 +33,17 @@ Windows: double-click `install.cmd`. Linux: `bash install.sh`. This creates the 
 environment (`.venv`) and installs `requirements.txt`. Run it again after a `git pull` that
 changed `requirements.txt`; add `--clean` to rebuild the environment from scratch.
 `start.cmd` / `start.sh` also run the installer automatically if the environment is missing.
+
+## Building an executable
+
+`build.cmd` (Windows) or `./build.sh` (Linux) builds one file with PyInstaller:
+`dist\artemis-browser.exe` / `dist/artemis-browser`. Build it on the OS you want to run it on
+(no cross-compiling). The executable needs no Python; `config.dat` (+ `config.key`), `ui.json`,
+`exports/` and `backups/` are created next to it. Profiles stay encrypted per machine, so
+copying the executable to another laptop starts with an empty profile list. An unsigned
+`.exe` may trigger a SmartScreen/antivirus warning, and start-up is a little slower than
+`start.cmd` because a single-file build unpacks itself first. Run it from a terminal
+(or Windows Terminal); it takes the same options as `start` (`--profile test`).
 
 ## Starting
 
@@ -89,9 +101,10 @@ The `#` column is the position in the queue (1 = oldest, next in line).
 The detail pane shows the body first, then properties and headers. JSON and XML bodies are
 pretty-printed with syntax highlighting.
 
-**Consumers**: per consumer the client ID, user, protocol, remote address (IP:port), since when,
+**Consumers**: per consumer the type (durable / non-durable subscription, queue consumer or
+browser; derived from the queue's routing type, durable and temporary flags), client ID, user, protocol, remote address (IP:port), since when,
 messages in transit / delivered / acknowledged and last delivery; all fields of the selected
-consumer are shown below · `Enter`/`Tab` switch pane · `r` refresh · `Esc` back
+consumer are shown below, plus the queue's routing type, durability and subscription name · `Enter`/`Tab` switch pane · `r` refresh · `Esc` back
 
 **Copying**: drag with the mouse over text in a detail pane (message or consumer) and press
 `Ctrl+C`. Without a selection, `Ctrl+C` copies the highlighted table row (tab-separated);

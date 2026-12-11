@@ -470,6 +470,19 @@ class JolokiaClient:
         result.sort(key=lambda a: a["name"].lower())
         return result
 
+    def queue_flags(self, q: QueueInfo) -> dict[str, Any]:
+        """Queue attributes that tell what kind of subscriber its consumers are."""
+        value = self._post(
+            {
+                "type": "read",
+                "mbean": self.queue_mbean(q),
+                "attribute": ["Durable", "Temporary", "Filter", "MaxConsumers",
+                              "PurgeOnNoConsumers", "RoutingType", "Address"],
+                "config": {"ignoreErrors": True},
+            }
+        ) or {}
+        return value if isinstance(value, dict) else {}
+
     def queue_settings(self, q: QueueInfo) -> dict[str, Any]:
         """Settings needed to create a copy of a queue (messages are not included)."""
         value = self._post(
